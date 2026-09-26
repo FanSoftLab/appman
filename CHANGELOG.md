@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Continuous release builds via GitHub Actions
 - AppImage delta updates using appimage-update
 - Interactive fuzzy search for AppImage catalog
-- Systemd user service for automatic updates (zapd)
+- Systemd user service for automatic updates (appmand)
 - Support for custom icon themes
 - Desktop integration with xdg-desktop-menu
 
@@ -41,8 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v1.0.0] - 2020-06-01
 
 ### Added
-- Initial Python implementation
-- Basic AppImage installation from Zap catalog
+- Initial Python implementation (as Zap)
+- Basic AppImage installation from AppImage catalog
 - GitHub releases support
 - Local AppImage file installation
 - Desktop integration
@@ -50,4 +50,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-For older changes, see the [GitHub Releases](https://github.com/srevinsaju/zap/releases) page.
+For older changes, see the [GitHub Releases](https://github.com/nikolya/appman/releases) page.

@@ -1,19 +1,19 @@
-# Zap - AppImage Package Manager
+# Appman - AppImage Package Manager
 
-> **Project:** Zap (zap)
-> **Repository:** https://github.com/srevinsaju/zap
-> **Language:** Go (1.15+)
+> **Project:** Appman (appman)
+> **Repository:** https://github.com/nikolya/appman
+> **Language:** Go (1.23+)
 > **License:** MIT
 
 ## Overview
 
-Zap is a delightful command-line package manager for AppImages on Linux. It simplifies installing, updating, and managing AppImages from multiple sources including the AppImage catalog (appimage.github.io), GitHub releases, and direct URLs. It handles desktop integration (icons, .desktop files, symlinks) automatically.
+Appman is a delightful command-line package manager for AppImages on Linux. It simplifies installing, updating, and managing AppImages from multiple sources including the AppImage catalog (appimage.github.io), GitHub releases, and direct URLs. It handles desktop integration (icons, .desktop files, symlinks) automatically.
 
 ## Key Features
 
-- **Multi-source installation**: Zap catalog, GitHub releases, direct URLs, local files
+- **Multi-source installation**: Appman catalog, GitHub releases, direct URLs, local files
 - **Automatic updates**: Delta updates via AppImageUpdate (zsync), fallback to full reinstall
-- **Background daemon**: `zapd` systemd service for periodic update checks
+- **Background daemon**: `appmand` systemd service for periodic update checks
 - **Interactive search**: Fuzzy finder for discovering AppImages
 - **Desktop integration**: Creates .desktop files, icons, and ~/.local/bin symlinks
 - **Configuration**: Interactive wizard with XDG-compliant paths
@@ -22,17 +22,17 @@ Zap is a delightful command-line package manager for AppImages on Linux. It simp
 
 ```bash
 # Automated (system-wide)
-curl https://raw.githubusercontent.com/srevinsaju/zap/main/install.sh | sudo bash -s
+curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s
 
 # Automated (local)
-curl https://raw.githubusercontent.com/srevinsaju/zap/main/install.sh | bash -s
+curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s
 
 # Manual binary
-wget https://github.com/srevinsaju/zap/releases/download/continuous/zap-amd64 -O ~/.local/bin/zap
-chmod +x ~/.local/bin/zap
+wget https://github.com/nikolya/appman/releases/download/continuous/appman-amd64 -O ~/.local/bin/appman
+chmod +x ~/.local/bin/appman
 
 # From source
-go install github.com/srevinsaju/zap@latest
+go install github.com/nikolya/appman@latest
 ```
 
 ## Commands
@@ -46,50 +46,50 @@ go install github.com/srevinsaju/zap@latest
 | `list` | | List installed AppImages |
 | `search` | | Interactive fuzzy search |
 | `init` | | Interactive configuration |
-| `daemon` | `d` | Run/update daemon (zapd) |
-| `self-update` | | Update zap itself |
+| `daemon` | `d` | Run/update daemon (appmand) |
+| `self-update` | | Update appman itself |
 
 ## Common Usage
 
 ```bash
-# Install from Zap catalog
-zap install firefox
+# Install from Appman catalog
+appman install firefox
 
 # Install from GitHub releases
-zap install --github --from vscodium/vscodium
+appman install --github --from vscodium/vscodium
 
 # Install from direct URL
-zap install --from https://example.com/app.AppImage myapp
+appman install --from https://example.com/app.AppImage myapp
 
 # Install local file
-zap install myapp ~/Downloads/MyApp.AppImage
+appman install myapp ~/Downloads/MyApp.AppImage
 
 # Update single app
-zap update firefox
+appman update firefox
 
 # Update all apps
-zap upgrade
+appman upgrade
 
 # Remove app
-zap remove firefox
+appman remove firefox
 
 # Search catalog
-zap search
+appman search
 
-# Configure zap
-zap init
+# Configure appman
+appman init
 
 # Enable auto-updates
-zap daemon --install
+appman daemon --install
 ```
 
 ## Configuration
 
-Configuration file: `~/.config/zap/v2/config.ini` (INI format)
+Configuration file: `~/.config/appman/v2/config.ini` (INI format)
 
 Key settings:
-- `LocalStore`: AppImage storage directory (default: `~/.local/share/zap/v2`)
-- `Mirror`: Zap catalog URL template
+- `LocalStore`: AppImage storage directory (default: `~/.local/share/appman/v2`)
+- `Mirror`: Appman catalog URL template
 - `Integrate`: Desktop integration mode (`yes`, `no`, `ask`)
 - `CustomIconTheme`: Use system icon theme
 
@@ -100,10 +100,10 @@ Key settings:
 - `main` - CLI entry point, command definitions (urfave/cli/v2)
 - `appimage` - Core operations: Install, Update, Remove, List, Upgrade
 - `config` - Configuration loading, defaults, interactive setup
-- `daemon` - Background service (zapd) with hourly update checks
-- `index` - Release metadata: Zap catalog (JSON), GitHub API
+- `daemon` - Background service (appmand) with hourly update checks
+- `index` - Release metadata: Appman catalog (JSON), GitHub API
 - `search` - Fuzzy search UI (go-fuzzyfinder)
-- `types` - Shared data structures (Options, InstallOptions, ZapReleases, etc.)
+- `types` - Shared data structures (Options, InstallOptions, AppmanReleases, etc.)
 - `internal/helpers` - Utilities: surveys, file ops, arch filtering, network checks
 - `logging` - Centralized logger (withmandala/go-log)
 - `tui` - Color output, help templates
@@ -111,9 +111,9 @@ Key settings:
 
 ### Data Flow
 
-1. User runs `zap install <app>`
+1. User runs `appman install <app>`
 2. CLI parses flags → creates `InstallOptions`
-3. `appimage.Install()` downloads from source (index.ZapSurveyUserReleases or index.GitHubSurveyUserReleases)
+3. `appimage.Install()` downloads from source (index.AppmanSurveyUserReleases or index.GitHubSurveyUserReleases)
 4. AppImage saved to `LocalStore`
 5. Thumbnail extracted → `IconStore`
 6. Desktop file processed → `ApplicationStore`
@@ -124,14 +124,14 @@ Key settings:
 
 ### Prerequisites
 
-- Go 1.15+
+- Go 1.23+
 - GCC (for CGO)
 - XDG utilities
 
 ### Build
 
 ```bash
-go build -ldflags "-X main.BuildVersion=dev -X main.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o zap .
+go build -ldflags "-X main.BuildVersion=dev -X main.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o appman .
 ```
 
 ### Test
@@ -163,8 +163,8 @@ golangci-lint run
 
 ## Links
 
-- Repository: https://github.com/srevinsaju/zap
-- Issues: https://github.com/srevinsaju/zap/issues
-- Releases: https://github.com/srevinsaju/zap/releases
+- Repository: https://github.com/nikolya/appman
+- Issues: https://github.com/nikolya/appman/issues
+- Releases: https://github.com/nikolya/appman/releases
 - AppImage Catalog: https://appimage.github.io
-- Zap Catalog API: https://g.srev.in/get-appimage
+- Appman Catalog API: https://g.srev.in/get-appimage

@@ -1,5 +1,23 @@
 // Package exceptions defines sentinel errors used across the appman application.
 // These errors signal specific conditions that callers can check using errors.Is().
+//
+// Sentinel errors:
+//   - ErrSilenceRequested: Returned when a prompt is disabled because the user has requested silence (--silent/-q flag)
+//   - ErrNoReleaseFound: Returned when no releases are found for an application in the catalog
+//   - ErrInterrupt: Returned when the user interrupts the operation (Ctrl+C)
+//   - ErrGitHubFromFlagMissing: Returned when --github flag is used without --from
+//   - ErrUpToDate: Returned when an AppImage is already up to date
+//
+// Usage:
+//
+//	err := appimage.Update(ctx, options, config)
+//	if errors.Is(err, exceptions.ErrUpToDate) {
+//	    fmt.Println("Already up to date")
+//	    return nil
+//	}
+//	if errors.Is(err, exceptions.ErrInterrupt) {
+//	    os.Exit(130)
+//	}
 package exceptions
 
 import "errors"

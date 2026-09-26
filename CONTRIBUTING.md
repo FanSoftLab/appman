@@ -1,10 +1,10 @@
-# Contributing to Zap
+# Contributing to Appman
 
-Thank you for your interest in contributing to Zap! This guide will help you get started.
+Thank you for your interest in contributing to Appman! This guide will help you get started.
 
 ## Prerequisites
 
-- Go 1.15 or later
+- Go 1.23 or later
 - Git
 - GCC (for CGO dependencies like beeep)
 - XDG utilities (`xdg-desktop-menu`, `xdg-icon-resource`) for desktop integration testing
@@ -13,11 +13,11 @@ Thank you for your interest in contributing to Zap! This guide will help you get
 
 ```bash
 # Clone the repository
-git clone https://github.com/srevinsaju/zap.git
-cd zap
+git clone https://github.com/nikolya/appman.git
+cd appman
 
 # Build from source
-go build -o zap .
+go build -o appman .
 
 # Run tests
 go test ./...
@@ -54,10 +54,10 @@ make install
 go mod download
 
 # Build
-go build -ldflags "-X main.BuildVersion=$(git describe --tags) -X main.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X main.BuildSource=github" -o zap .
+go build -ldflags "-X main.BuildVersion=$(git describe --tags) -X main.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X main.BuildSource=github" -o appman .
 
 # Run
-./zap --help
+./appman --help
 ```
 
 ## Running Tests
@@ -105,8 +105,8 @@ go tool cover -html=coverage.out
 ├── cli.go               # CLI command handlers
 ├── config/              # Configuration management
 ├── appimage/            # AppImage operations (install, update, remove)
-├── daemon/              # Background update daemon (zapd)
-├── index/               # Release index fetching (Zap catalog, GitHub)
+├── daemon/              # Background update daemon (appmand)
+├── index/               # Release index fetching (Appman catalog, GitHub)
 ├── search/              # Interactive fuzzy search
 ├── types/               # Shared data structures
 ├── internal/helpers/    # Internal utilities
@@ -123,7 +123,7 @@ go tool cover -html=coverage.out
 | `appimage` | Core AppImage operations |
 | `config` | Configuration loading and interactive setup |
 | `daemon` | Background update service |
-| `index` | Release metadata from Zap catalog and GitHub |
+| `index` | Release metadata from Appman catalog and GitHub |
 | `search` | Fuzzy search UI |
 | `types` | Shared types and options |
 
@@ -137,8 +137,8 @@ go tool cover -html=coverage.out
 ## Reporting Issues
 
 - Use the GitHub issue tracker
-- Include zap version (`zap --version`), OS, and steps to reproduce
-- For crashes, include the full error output with `ZAP_DEBUG=1`
+- Include appman version (`appman --version`), OS, and steps to reproduce
+- For crashes, include the full error output with `APPMAN_DEBUG=1`
 
 ## Code of Conduct
 

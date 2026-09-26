@@ -1,14 +1,21 @@
 package search
 
-// ExampleWithCli demonstrates searching the Zap catalog interactively.
-// Note: This example requires network access and a TTY.
+// ExampleWithCli demonstrates searching the Appman catalog interactively.
+// It fetches the index from the provided mirror URL, presents a fuzzy finder
+// with preview window showing app details, and prints the installation command.
+//
+// This example requires network access and a TTY for the fuzzy finder interface.
+//
+// Example usage:
+//
+//	func main() {
+//	    err := search.WithCli("https://g.srev.in/get-appimage")
+//	    if err != nil {
+//	        log.Fatal(err)
+//	    }
+//	}
 func ExampleWithCli() {
-	// This example is illustrative - actual usage requires network access and TTY
-	// mirror := "https://g.srev.in/get-appimage"
-	// err := WithCli(mirror)
-	// if err != nil {
-	//     log.Fatal(err)
-	// }
+	// This example requires network access and a TTY for interactive fuzzy finding
 	_ = WithCli
 	// Output:
 	// (requires network and TTY)

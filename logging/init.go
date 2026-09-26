@@ -4,6 +4,17 @@
 //
 // The logger is a singleton - GetLogger() returns the same instance across the application.
 // Debug mode enables detailed logging for troubleshooting.
+//
+// Usage:
+//
+//	logger := logging.GetLogger()
+//	logger.Info("Starting application")
+//	logger.Debugf("Debug info: %s", details)
+//	logger.Warnf("Warning: %v", err)
+//	logger.Errorf("Error: %v", err)
+//
+// Environment variables:
+//   - APPMAN_DEBUG=1: Enable debug level logging
 package logging
 
 import (
