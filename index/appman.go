@@ -218,8 +218,6 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		return types.AppmanDlAsset{}, err
 	}
 
-	// sort.Slice(releases.Releases, releases.SortByReleaseDate)
-
 	// let the user decide which version to install
 	releaseUserResponse, err := helpers.InteractiveSurvey(helpers.InteractiveSurveyOptions{
 		Classifier: "release",
@@ -241,7 +239,7 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 	logger.Debugf("Running on GOARCH: %s", runtime.GOARCH)
 
-	var filteredAssets map[string]types.AppmanDlAsset
+	filteredAssets := make(map[string]types.AppmanDlAsset)
 
 	if options.DoNotFilter {
 		logger.Debug("Explicitly not filtering")

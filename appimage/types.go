@@ -175,7 +175,7 @@ func (appimage *AppImage) getXDGIconPath(ext string, im image.Config) (string, e
 func (appimage *AppImage) createIconSymlink(targetIconPath, targetXdgIconPath string) error {
 	logger.Debugf("Attempting to create directory to %s", targetXdgIconPath)
 
-	if err := os.MkdirAll(filepath.Dir(targetXdgIconPath), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(targetXdgIconPath), dirPermRestricted); err != nil {
 		logger.Warn("Couldn't create target directory", filepath.Dir(targetXdgIconPath), err)
 		logger.Warn("Not copying the icon.")
 
@@ -389,7 +389,7 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 
 	tempDesktopDir := path.Join(cfg.LocalStore, "desktop")
 
-	err = os.MkdirAll(tempDesktopDir, 0o750)
+	err = os.MkdirAll(tempDesktopDir, dirPermRestricted)
 	if err != nil {
 		return fmt.Errorf("failed to create desktop directory: %w", err)
 	}

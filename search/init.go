@@ -4,10 +4,10 @@
 // including summaries, maintainers, and installation commands.
 //
 // The search flow:
-//   1. Fetch the Appman index from the configured mirror (MirrorRoot)
-//   2. Present a fuzzy finder (go-fuzzyfinder) with app names and summaries
-//   3. On selection, display detailed view with maintainer, links, and install command
-//   4. Execute the install command if user confirms
+//  1. Fetch the Appman index from the configured mirror (MirrorRoot)
+//  2. Present a fuzzy finder (go-fuzzyfinder) with app names and summaries
+//  3. On selection, display detailed view with maintainer, links, and install command
+//  4. Execute the install command if user confirms
 //
 // Key function:
 //   - WithCli: Runs the interactive search CLI flow

@@ -30,6 +30,12 @@ import (
 	au "github.com/srevinsaju/appimage-update"
 )
 
+const (
+	filePermExecutable = 0o700
+	dirPermRestricted  = 0o750
+	filePermPrivate    = 0o600
+)
+
 func commandExists(command string) bool {
 	_, err := exec.LookPath(command)
 	return err == nil
@@ -69,7 +75,7 @@ func xdgDesktopMenuUninstall(targetDesktopFile string) {
 //
 // Returns a slice of strings (app names or paths) and any error encountered.
 func List(appmanConfig config.Store, index bool) ([]string, error) {
-	var apps []string
+	apps := []string{}
 
 	err := filepath.Walk(appmanConfig.IndexStore, func(path string, info os.FileInfo, err error) error {
 		if info.IsDir() {
@@ -154,8 +160,7 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 }
 
 func fetchAsset(ctx context.Context, options types.InstallOptions, config config.Store) (types.AppmanDlAsset, string, string, error) {
-	var asset types.AppmanDlAsset
-
+	asset := types.AppmanDlAsset{}
 	var err error
 
 	sourceIdentifier := ""
@@ -269,7 +274,7 @@ func downloadAppImage(options types.InstallOptions, asset types.AppmanDlAsset, t
 			return fmt.Errorf("copy file: %w", err)
 		}
 		// AppImage files require execute permissions to run - G302 false positive
-		return os.Chmod(targetPath, 0o700) //nolint:gosec // G302: AppImage files require execute permissions
+		return os.Chmod(targetPath, filePermExecutable) //nolint:gosec // G302: AppImage files require execute permissions
 	}
 
 	return tui.DownloadFileWithProgressBar(asset.Download, targetPath, options.Executable)
@@ -283,7 +288,7 @@ func handleUpdateInplace(options types.InstallOptions, config config.Store, targ
 	}
 
 	// AppImage files require execute permissions to run - G302 false positive
-	if err := os.Chmod(tmpTargetPath, 0o700); err != nil { //nolint:gosec // G302: AppImage files require execute permissions
+	if err := os.Chmod(tmpTargetPath, filePermExecutable); err != nil { //nolint:gosec // G302: AppImage files require execute permissions
 		return "", fmt.Errorf("chmod: %w", err)
 	}
 
@@ -322,7 +327,7 @@ func writeIndexFile(app *AppImage, options types.InstallOptions, config config.S
 	indexFile := path.Join(config.IndexStore, options.Executable) + ".json"
 	logger.Debugf("Writing JSON index to %s", indexFile)
 
-	return os.WriteFile(indexFile, indexBytes, 0o600)
+	return os.WriteFile(indexFile, indexBytes, filePermPrivate)
 }
 
 func createBinSymlink(options types.InstallOptions, config config.Store, targetAppImagePath string) error {
@@ -330,7 +335,7 @@ func createBinSymlink(options types.InstallOptions, config config.Store, targetA
 	binFile := path.Join(binDir, options.Executable)
 
 	if !helpers.CheckIfDirectoryExists(binDir) {
-		if err := os.MkdirAll(binDir, 0o750); err != nil {
+		if err := os.MkdirAll(binDir, dirPermRestricted); err != nil {
 			return fmt.Errorf("create bin dir: %w", err)
 		}
 	}
@@ -400,7 +405,7 @@ func handleExistingSymlink(binFile string, config config.Store) error {
 func Upgrade(ctx context.Context, config config.Store, silent bool) ([]string, error) {
 	apps, err := List(config, false)
 
-	var updatedApps []string
+	updatedApps := []string{}
 
 	if err != nil {
 		return updatedApps, fmt.Errorf("list apps: %w", err)
@@ -683,7 +688,7 @@ func saveUpdatedApp(app *AppImage, config config.Store) (*AppImage, error) {
 
 	logger.Debugf("Writing to %s", indexFile)
 
-	if err := os.WriteFile(indexFile, newIdxBytes, 0o600); err != nil {
+	if err := os.WriteFile(indexFile, newIdxBytes, filePermPrivate); err != nil {
 		return app, fmt.Errorf("write index: %w", err)
 	}
 

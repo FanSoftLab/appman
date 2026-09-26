@@ -34,7 +34,8 @@ func installAppImageCliContextWrapper(context *cli.Context) error {
 	installAppImageOptionsInstance, err := installAppImageOptionsFromCLIContext(context)
 	if err != nil && errors.Is(err, exceptions.ErrGitHubFromFlagMissing) {
 		return nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return fmt.Errorf("parse install options: %w", err)
 	}
 
