@@ -1,0 +1,412 @@
+// Package appimage provides functionality for installing, updating, and managing AppImages.
+// It handles downloading AppImages from various sources (GitHub releases, Appman index, direct URLs),
+// extracting icons and desktop files, creating system integration (desktop entries, symlinks),
+// and managing the local AppImage index.
+package appimage
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	_ "image/png" // register PNG decoder for icon extraction
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/gabriel-vasile/mimetype"
+
+	"appman/config"
+	"appman/internal/helpers"
+	"github.com/AlecAivazis/survey/v2"
+	"github.com/adrg/xdg"
+	"gopkg.in/ini.v1"
+)
+
+const (
+	// SourceGitHub represents an AppImage sourced from a GitHub release.
+	SourceGitHub = "git.github"
+	// SourceDirectURL represents an AppImage sourced from a direct URL.
+	SourceDirectURL = "raw.url"
+	// SourceAppmanIndex represents an AppImage sourced from the Appman index.
+	SourceAppmanIndex = "idx.appman"
+)
+
+// SourceMetadata holds metadata about the source of an AppImage.
+type SourceMetadata struct {
+	Slug      string `json:"slug,omitempty"`
+	URL       string `json:"url,omitempty"`
+	CrawledOn string `json:"crawled_on,omitempty"`
+}
+
+// Source represents the source of an AppImage (GitHub, direct URL, or Appman index).
+type Source struct {
+	Identifier string         `json:"identifier,omitempty"`
+	Meta       SourceMetadata `json:"meta,omitempty"`
+}
+
+// AppImage represents an installed AppImage with its metadata and system integration paths.
+type AppImage struct {
+	Filepath        string `json:"filepath"`
+	Executable      string `json:"executable"`
+	IconPath        string `json:"icon_path,omitempty"`
+	IconPathHicolor string `json:"icon_path_hicolor,omitempty"`
+	DesktopFile     string `json:"desktop_file,omitempty"`
+	Source          Source `json:"source"`
+}
+
+// ExtractThumbnail extracts the thumbnail from the AppImage's .DirIcon file
+// and copies it to the target directory with the executable name.
+func (appimage *AppImage) ExtractThumbnail(target string) {
+	dir, err := os.MkdirTemp("", "appman")
+	if err != nil {
+		logger.Debug("Creating temporary directory for thumbnail extraction failed")
+		return
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	dirIcon := appimage.Extract(dir, ".DirIcon")
+	if _, err = os.Stat(dirIcon); os.IsNotExist(err) {
+		logger.Debug("Attempt to extract .DirIcon was successful, but no target extracted file")
+		return
+	}
+
+	buf, err := os.Open(filepath.Clean(dirIcon))
+	if err != nil {
+		logger.Warnf("Failed to open DirIcon: %s", err)
+		return
+	}
+
+	defer func() { _ = buf.Close() }()
+
+	ext := appimage.detectIconExtension(buf)
+	if ext == "" {
+		return
+	}
+
+	im, err := appimage.decodePNGDimensions(buf, ext, dirIcon)
+	if err != nil {
+		return
+	}
+
+	baseIconName := fmt.Sprintf("%s.%s", appimage.Executable, ext)
+	targetIconPath := path.Join(target, baseIconName)
+
+	_, err = helpers.CopyFile(dirIcon, targetIconPath)
+	if err != nil {
+		logger.Warnf("copying thumbnail failed %s", err)
+		return
+	}
+
+	xdgIconPath, err := appimage.getXDGIconPath(ext, im)
+	if err != nil {
+		logger.Warn(err)
+		return
+	}
+
+	targetXdgIconPath := filepath.Join(xdgIconPath, baseIconName)
+	if err = appimage.createIconSymlink(targetIconPath, targetXdgIconPath); err != nil {
+		return
+	}
+
+	appimage.IconPath = targetIconPath
+	appimage.IconPathHicolor = targetXdgIconPath
+
+	logger.Debugf("Copied .DirIcon -> %s", targetIconPath)
+}
+
+func (appimage *AppImage) detectIconExtension(buf *os.File) string {
+	logger.Debug("Trying to detect file type of the icon: supports .svg, .png")
+
+	ext := "png"
+
+	mtype, err := mimetype.DetectReader(buf)
+	if err != nil {
+		_, _ = buf.Seek(0, 0)
+
+		if os.Getenv("APPMAN_IGNORE_MIMETYPE_CONFLICTS") != "1" {
+			logger.Warn("Failed to detect file type from the .DirIcon image. Please create an issue on appman repository. Set APPMAN_IGNORE_MIMETYPE_CONFLICTS=1 as environment variable to ignore this error.")
+			return ""
+		}
+
+		logger.Warn("Failed retrieving mimetype from the .Diricon image, ignoring this error because APPMAN_IGNORE_MIMETYPE_CONFLICTS is set as 1, on environment variables")
+	} else {
+		ext = mtype.Extension()
+	}
+
+	if _, err := buf.Seek(0, 0); err != nil {
+		logger.Warnf("Failed to seek icon file: %s", err)
+		return ""
+	}
+
+	return ext
+}
+
+func (appimage *AppImage) decodePNGDimensions(buf *os.File, ext, dirIcon string) (image.Config, error) {
+	var im image.Config
+	if ext != "png" {
+		return im, nil
+	}
+
+	logger.Debugf("Trying to read image dimensions from %s", dirIcon)
+	logger.Debug("Decoding PNG image")
+
+	im, _, err := image.DecodeConfig(buf)
+	if err != nil {
+		logger.Warn(err)
+		return im, err
+	}
+
+	return im, nil
+}
+
+func (appimage *AppImage) getXDGIconPath(ext string, im image.Config) (string, error) {
+	logger.Debugf("Calculating symlink location")
+
+	if ext == "png" {
+		return xdg.DataFile(fmt.Sprintf("icons/hicolor/%dx%d/apps/", im.Width, im.Width))
+	}
+
+	return xdg.DataFile("icons/hicolor/scalable/apps/")
+}
+
+func (appimage *AppImage) createIconSymlink(targetIconPath, targetXdgIconPath string) error {
+	logger.Debugf("Attempting to create directory to %s", targetXdgIconPath)
+
+	if err := os.MkdirAll(filepath.Dir(targetXdgIconPath), 0o750); err != nil {
+		logger.Warn("Couldn't create target directory", filepath.Dir(targetXdgIconPath), err)
+		logger.Warn("Not copying the icon.")
+
+		return fmt.Errorf("mkdir: %w", err)
+	}
+
+	logger.Debugf("Attempting to create symlink to %s", targetXdgIconPath)
+
+	if helpers.CheckIfSymlinkExists(targetXdgIconPath) {
+		logger.Debugf("%s is an existing symlink. Attempting to remove it", targetXdgIconPath)
+
+		if err := os.Remove(targetXdgIconPath); err != nil {
+			logger.Debug("Failed to remove the existing thumbnail, ignoring.", err)
+		}
+	}
+
+	if err := os.Symlink(targetIconPath, targetXdgIconPath); err != nil {
+		logger.Warn(err)
+		return fmt.Errorf("symlink: %w", err)
+	}
+
+	return nil
+}
+
+// Extract extracts a file from the AppImage using the appimage-extract command.
+// Returns the path to the extracted file, or empty string on failure.
+func (appimage AppImage) Extract(dir, relPath string) string {
+	logger.Debugf("Trying to extract %s", relPath)
+
+	// Validate Filepath to prevent command injection (G204)
+	if appimage.Filepath == "" {
+		logger.Debug("AppImage filepath is empty")
+		return ""
+	}
+	// Ensure the filepath is an absolute path and exists
+	absPath, err := filepath.Abs(appimage.Filepath)
+	if err != nil {
+		logger.Debugf("Invalid AppImage filepath: %s", err)
+		return ""
+	}
+
+	if _, err := os.Stat(absPath); os.IsNotExist(err) {
+		logger.Debugf("AppImage file does not exist: %s", absPath)
+		return ""
+	}
+
+	// absPath is validated above (absolute path + existence check) - G204 false positive
+	cmd := exec.Command(absPath, "--appimage-extract", relPath) //nolint:gosec // G204: absPath is validated as absolute path and existence checked
+	cmd.Dir = dir
+
+	err = cmd.Run()
+	output, _ := cmd.Output()
+	logger.Debug(string(output))
+
+	if err != nil {
+		logger.Debugf("%s --appimage-extract %s failed with %s.", appimage.Filepath, relPath, err)
+		return ""
+	}
+
+	dirIcon := path.Join(dir, "squashfs-root", relPath)
+
+	paths, err := filepath.Glob(dirIcon)
+	if err != nil {
+		logger.Debugf("filepath.Glob failed: %v", err)
+		return ""
+	}
+
+	if len(paths) == 0 {
+		logger.Warnf("could not find any file matching pattern %s", relPath)
+		return ""
+	}
+
+	dirIcon = paths[0]
+
+	fileInfo, err := os.Lstat(dirIcon)
+	if os.IsNotExist(err) {
+		logger.Debugf("Attempt to extract %s was successful, but no target extracted file", relPath)
+		return ""
+	}
+
+	if fileInfo.Mode()&os.ModeSymlink == 0 {
+		return dirIcon
+	}
+
+	link := fileInfo.Name()
+
+	k, err := os.Readlink(dirIcon)
+	if err != nil {
+		return ""
+	}
+
+	parts := strings.Split(k, "squashfs-root/")
+	relPathSymlink := parts[len(parts)-1]
+
+	logger.Debugf("%s is a symlink to %s, resolving it.", k, link)
+
+	return appimage.Extract(dir, relPathSymlink)
+}
+
+// ExtractDesktopFile extracts the .desktop file from the AppImage.
+// Returns the desktop file contents as bytes, or error on failure.
+func (appimage AppImage) ExtractDesktopFile() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "appman")
+	if err != nil {
+		logger.Debug("Creating temporary directory for thumbnail extraction failed")
+		return []byte{}, fmt.Errorf("mkdir temp: %w", err)
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	logger.Debug("Trying to extract Desktop files")
+
+	desktopFile := appimage.Extract(dir, "*.desktop")
+
+	if desktopFile == "" {
+		logger.Warn("No desktop file extracted")
+		return []byte{}, errors.New("no desktop file found")
+	}
+
+	// Validate the desktop file path to prevent path traversal (G304)
+	desktopFile = filepath.Clean(desktopFile)
+
+	data, err := os.ReadFile(desktopFile)
+	if err != nil {
+		logger.Warnf("Reading desktop file failed %s", err)
+		return []byte{}, fmt.Errorf("read desktop file: %w", err)
+	}
+
+	return data, nil
+}
+
+// ProcessDesktopFile extracts the desktop file, adds appimage
+// specific keys, and updates them.
+func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
+	// check if dependencies are present
+	if !commandExists("xdg-desktop-menu") {
+		return fmt.Errorf("could not find 'xdg-desktop-menu' on your system. Please refer to https://command-not-found.com/xdg-desktop-menu for more information")
+	}
+
+	ini.PrettyFormat = false
+
+	data, err := appimage.ExtractDesktopFile()
+	if err != nil {
+		return fmt.Errorf("extract desktop file: %w", err)
+	}
+
+	logger.Debug("Parsing INI v1 desktop file")
+
+	desktopFile, err := ini.LoadSources(ini.LoadOptions{IgnoreInlineComment: true}, data)
+	if err != nil {
+		logger.Debug("failed to parse desktop file with ini")
+		return fmt.Errorf("parse desktop file: %w", err)
+	}
+
+	logger.Debug("Parse INI v1 desktop file completed with no errors ")
+
+	desktopEntry := desktopFile.Section("Desktop Entry")
+
+	// the appimage has explicitly requested not to be integrated
+	if desktopEntry.Key("X-AppImage-Integrate").String() == "true" {
+		return nil
+	}
+
+	if cfg.Integrate == config.IntegrateNever {
+		// user has configured not to integrate
+		// newly installed appimages
+		return nil
+	}
+
+	if cfg.Integrate == config.IntegrateAsk {
+		integrateEnabled := false
+		integrateEnabledPrompt := &survey.Confirm{
+			Message: "Do you want to integrate this appimage?",
+			Help:    "This will create shortcuts, icons and desktop files for this appimage",
+		}
+
+		err = survey.AskOne(integrateEnabledPrompt, &integrateEnabled)
+		if err != nil {
+			logger.Warnf("Failed to ask prompt, %s", err)
+			return fmt.Errorf("ask prompt: %w", err)
+		}
+
+		if !integrateEnabled {
+			// user has asked not to integrate the appimage explicitly
+			return nil
+		}
+	}
+
+	appImageIcon := desktopEntry.Key("Icon").String()
+	desktopEntry.Key("X-Appman-Id").SetValue(appimage.Executable)
+
+	// This does patch https://appman/issues/92
+	// but, we use appman's saved icon for custom icon theme
+	if cfg.CustomIconTheme {
+		desktopEntry.Key("Icon").SetValue(appImageIcon)
+	} else {
+		desktopEntry.Key("Icon").SetValue(appimage.IconPath)
+	}
+
+	// set the name again, so that the name looks like
+	// Name = appimagetool (AppImage)
+	// as an identifier
+	name := desktopEntry.Key("Name").String()
+	desktopEntry.Key("Name").SetValue(name + " (AppImage)")
+
+	// add Exec
+	binDir := path.Join(xdg.Home, ".local", "bin")
+	binFile := path.Join(binDir, appimage.Executable)
+	desktopEntry.Key("Exec").SetValue(binFile + " %U")
+	desktopEntry.Key("TryExec").SetValue(binFile)
+
+	tempDesktopDir := path.Join(cfg.LocalStore, "desktop")
+
+	err = os.MkdirAll(tempDesktopDir, 0o750)
+	if err != nil {
+		return fmt.Errorf("failed to create desktop directory: %w", err)
+	}
+
+	targetDesktopFile := path.Join(tempDesktopDir, appimage.Executable+".desktop")
+	logger.Debugf("Preparing %s for writing new desktop file", targetDesktopFile)
+
+	err = desktopFile.SaveTo(targetDesktopFile)
+	if err != nil {
+		return fmt.Errorf("desktop file could not be saved to %s: %w", targetDesktopFile, err)
+	}
+
+	appimage.DesktopFile = targetDesktopFile
+
+	xdgDesktopMenuInstall(targetDesktopFile)
+
+	// and they completed, happily ever after
+	logger.Debugf("Desktop file successfully written to %s, and installed with 'xdg-desktop-menu'", targetDesktopFile)
+	return nil
+}

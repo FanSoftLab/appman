@@ -1,0 +1,170 @@
+# Zap - AppImage Package Manager
+
+> **Project:** Zap (zap)
+> **Repository:** https://github.com/srevinsaju/zap
+> **Language:** Go (1.15+)
+> **License:** MIT
+
+## Overview
+
+Zap is a delightful command-line package manager for AppImages on Linux. It simplifies installing, updating, and managing AppImages from multiple sources including the AppImage catalog (appimage.github.io), GitHub releases, and direct URLs. It handles desktop integration (icons, .desktop files, symlinks) automatically.
+
+## Key Features
+
+- **Multi-source installation**: Zap catalog, GitHub releases, direct URLs, local files
+- **Automatic updates**: Delta updates via AppImageUpdate (zsync), fallback to full reinstall
+- **Background daemon**: `zapd` systemd service for periodic update checks
+- **Interactive search**: Fuzzy finder for discovering AppImages
+- **Desktop integration**: Creates .desktop files, icons, and ~/.local/bin symlinks
+- **Configuration**: Interactive wizard with XDG-compliant paths
+
+## Installation
+
+```bash
+# Automated (system-wide)
+curl https://raw.githubusercontent.com/srevinsaju/zap/main/install.sh | sudo bash -s
+
+# Automated (local)
+curl https://raw.githubusercontent.com/srevinsaju/zap/main/install.sh | bash -s
+
+# Manual binary
+wget https://github.com/srevinsaju/zap/releases/download/continuous/zap-amd64 -O ~/.local/bin/zap
+chmod +x ~/.local/bin/zap
+
+# From source
+go install github.com/srevinsaju/zap@latest
+```
+
+## Commands
+
+| Command | Aliases | Description |
+|---------|---------|-------------|
+| `install` | `i` | Install an AppImage |
+| `update` | `u`, `downgrade`, `switch` | Update/change version of an AppImage |
+| `upgrade` | | Update all installed AppImages |
+| `remove` | | Remove an AppImage |
+| `list` | | List installed AppImages |
+| `search` | | Interactive fuzzy search |
+| `init` | | Interactive configuration |
+| `daemon` | `d` | Run/update daemon (zapd) |
+| `self-update` | | Update zap itself |
+
+## Common Usage
+
+```bash
+# Install from Zap catalog
+zap install firefox
+
+# Install from GitHub releases
+zap install --github --from vscodium/vscodium
+
+# Install from direct URL
+zap install --from https://example.com/app.AppImage myapp
+
+# Install local file
+zap install myapp ~/Downloads/MyApp.AppImage
+
+# Update single app
+zap update firefox
+
+# Update all apps
+zap upgrade
+
+# Remove app
+zap remove firefox
+
+# Search catalog
+zap search
+
+# Configure zap
+zap init
+
+# Enable auto-updates
+zap daemon --install
+```
+
+## Configuration
+
+Configuration file: `~/.config/zap/v2/config.ini` (INI format)
+
+Key settings:
+- `LocalStore`: AppImage storage directory (default: `~/.local/share/zap/v2`)
+- `Mirror`: Zap catalog URL template
+- `Integrate`: Desktop integration mode (`yes`, `no`, `ask`)
+- `CustomIconTheme`: Use system icon theme
+
+## Architecture
+
+### Packages
+
+- `main` - CLI entry point, command definitions (urfave/cli/v2)
+- `appimage` - Core operations: Install, Update, Remove, List, Upgrade
+- `config` - Configuration loading, defaults, interactive setup
+- `daemon` - Background service (zapd) with hourly update checks
+- `index` - Release metadata: Zap catalog (JSON), GitHub API
+- `search` - Fuzzy search UI (go-fuzzyfinder)
+- `types` - Shared data structures (Options, InstallOptions, ZapReleases, etc.)
+- `internal/helpers` - Utilities: surveys, file ops, arch filtering, network checks
+- `logging` - Centralized logger (withmandala/go-log)
+- `tui` - Color output, help templates
+- `exceptions` - Sentinel errors
+
+### Data Flow
+
+1. User runs `zap install <app>`
+2. CLI parses flags → creates `InstallOptions`
+3. `appimage.Install()` downloads from source (index.ZapSurveyUserReleases or index.GitHubSurveyUserReleases)
+4. AppImage saved to `LocalStore`
+5. Thumbnail extracted → `IconStore`
+6. Desktop file processed → `ApplicationStore`
+7. Index JSON written → `IndexStore`
+8. Symlink created in `~/.local/bin`
+
+## Development
+
+### Prerequisites
+
+- Go 1.15+
+- GCC (for CGO)
+- XDG utilities
+
+### Build
+
+```bash
+go build -ldflags "-X main.BuildVersion=dev -X main.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o zap .
+```
+
+### Test
+
+```bash
+go test ./...
+go test -race ./...
+```
+
+### Lint
+
+```bash
+golangci-lint run
+```
+
+## Dependencies
+
+| Package | Purpose |
+|---------|---------|
+| urfave/cli/v2 | CLI framework |
+| survey/v2 | Interactive prompts |
+| go-github/v31 | GitHub API |
+| appimage-update | Delta updates (zsync) |
+| go-fuzzyfinder | Fuzzy search UI |
+| fatih/color | Terminal colors |
+| adrg/xdg | XDG directory paths |
+| withmandala/go-log | Structured logging |
+| gopkg.in/ini.v1 | INI config parsing |
+
+## Links
+
+- Repository: https://github.com/srevinsaju/zap
+- Issues: https://github.com/srevinsaju/zap/issues
+- Releases: https://github.com/srevinsaju/zap/releases
+- AppImage Catalog: https://appimage.github.io
+- Zap Catalog API: https://g.srev.in/get-appimage
