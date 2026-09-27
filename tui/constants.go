@@ -6,28 +6,135 @@ package tui
 
 import "fmt"
 
-// AppHelpTemplate returns a custom help template for the urfave/cli framework.
-// It uses the tui color functions for consistent styling of the help output.
+// AppHelpTemplate returns the main application help page shown by
+// `appman --help` / `appman help`.
 func AppHelpTemplate() string {
 	return fmt.Sprintf(`
-%s - {{.Usage}}
+%s  %s
 
-Usage:
-   %s {{if .VisibleFlags}}[global options]{{end}}{{if .Commands}} command [command options]{{end}} {{if .ArgsUsage}}{{.ArgsUsage}}{{else}}[arguments...]{{end}}
-   {{if len .Authors}}
-Author:
-   {{range .Authors}}{{ . }}, {{end}}
-   {{end}}{{if .Commands}}
-Commands:
-{{range .Commands}}{{if not .Hidden}}   %s{{ "\t"}}{{.Usage}}{{ "\n" }}{{end}}{{end}}{{end}}{{if .VisibleFlags}}
-Global Options:
+%s
+   Package manager for AppImages on Linux.
+   Install, update, remove and inspect AppImages from the catalog, GitHub Releases, or a direct URL.
+
+%s
+   %s <command> [options] [arguments...]
+
+%s
+   install, i      Install an AppImage (catalog / GitHub / URL)
+   update, u       Update one installed AppImage (name required)
+   upgrade         Update all installed AppImages
+   remove          Uninstall an AppImage and its integration files
+   list            List installed AppImages
+   info            Show detailed metadata for one app
+   history, hist   Install/update history (all apps or one app)
+   search          Search the AppImage catalog
+   repair          Fix source metadata so automatic updates work
+   config, cfg     Show or change configuration
+   daemon, d       Background update checker (optional systemd unit)
+   version, v      Show appman version
+   help, h         Show this help, or help for a command
+
+%s
+   --version, -v   Show version information
+   --help, -h      Show help
+
+%s
+   1) From the AppImage catalog (by name):
+        appman install firefox
+        appman install firefox --silent --select-first
+
+   2) From GitHub Releases (owner/repo):
+        appman install --github --from <owner>/<repo> firefox
+        appman install --github --from <owner>/<repo> --executable firefox
+        appman install --github --from <owner>/<repo> firefox --select-first --silent
+
+      Flags:
+        --github              Treat --from as GitHub owner/repo
+        --from owner/repo     Repository that publishes AppImage assets
+        firefox               Local name / binary name (optional if derived from repo)
+        --executable NAME     Override the binary name in ~/.local/bin
+        --select-first        Pick latest release + first matching asset (no prompts)
+        --silent, -q          Non-interactive (scripts/CI)
+        --no-filter           Show AppImages for all CPU architectures
+        --update, -u          Allow reinstall if already installed
+
+   3) From a direct URL or local file:
+        appman install --from https://example.com/Firefox.AppImage --executable firefox
+        appman install --from ./Firefox-x86_64.AppImage --executable firefox
+
+%s
+   appman update firefox         Update one app (name required)
+   appman update firefox --silent
+   appman update firefox --force
+   appman upgrade                Update all installed apps
+
+%s
+   appman list
+   appman info firefox
+   appman history
+   appman history firefox
+   appman remove firefox
+   appman search --name firefox
+   appman repair
+   appman repair firefox --github --from <owner>/<repo>
+   appman config
+   appman config --set integrate=yes
+   appman config --set localstore=~/AppImages
+
+%s
+   integrate     yes | no | ask   (default: ask)  desktop shortcuts / icons
+   localstore    Directory for AppImage files
+   See: appman config --help
+
+%s
+   Catalog name:   appman install firefox
+   GitHub:         appman install --github --from <owner>/<repo> firefox
+   Direct URL:     appman install --from <url> --executable firefox
+   Update one:     appman update firefox
+   Update all:     appman upgrade
+   Command help:   appman <command> --help
+`,
+		Blue("appman"), "{{.Usage}}",
+		Yellow("ABOUT"),
+		Yellow("USAGE"),
+		Yellow("appman"),
+		Yellow("COMMANDS"),
+		Yellow("GLOBAL OPTIONS"),
+		Yellow("INSTALL"),
+		Yellow("UPDATE"),
+		Yellow("MANAGE"),
+		Yellow("CONFIGURATION"),
+		Yellow("QUICK REFERENCE"),
+	)
+}
+
+// CommandHelpTemplate returns help for a single subcommand (`appman <cmd> --help`).
+func CommandHelpTemplate() string {
+	return fmt.Sprintf(`
+%s  {{.HelpName}} — {{.Usage}}
+
+%s
+   {{if .UsageText}}{{.UsageText}}{{else}}{{.HelpName}}{{if .VisibleFlags}} [options]{{end}} {{if .ArgsUsage}}{{.ArgsUsage}}{{else}}[arguments...]{{end}}{{end}}
+
+{{if .Description}}%s
+{{.Description}}
+{{end}}{{if .VisibleFlags}}
+%s
    {{range .VisibleFlags}}{{.}}
-   {{end}}{{end}}{{if .Copyright }}
-Copyright:
-   {{.Copyright}}
-   {{end}}{{if .Version}}
-Version:
-   {{.Version}}
-   {{end}}
-`, Blue("{{.Name}}"), Yellow("{{.HelpName}}"), Yellow("{{join .Names \", \"}}"))
+   {{end}}{{end}}{{if .VisibleCommands}}
+%s
+{{range .VisibleCommands}}   %s{{ "\t"}}{{.Usage}}
+{{end}}{{end}}
+%s  Run %s for the full overview, or %s for another command.
+`,
+		Blue("appman"),
+		Yellow("USAGE"),
+		Yellow("DESCRIPTION"),
+		Yellow("OPTIONS"),
+		Yellow("SUBCOMMANDS"),
+		Green("{{join .Names \", \"}}"),
+		Blue("ℹ"),
+		Yellow("appman --help"),
+		Yellow("appman <command> --help"),
+	)
 }

@@ -39,6 +39,185 @@ func getAsset(assets []*github.ReleaseAsset, name string) *github.ReleaseAsset {
 	return nil
 }
 
+// parseGitHubSlug extracts owner and repo from a slug like "owner/repo"
+// or a longer path; uses the last two path segments.
+func parseGitHubSlug(from string) (owner, repo string, err error) {
+	from = strings.Trim(from, "/")
+	// Strip common GitHub URL prefixes if a full URL was stored by mistake
+	from = strings.TrimPrefix(from, "https://github.com/")
+	from = strings.TrimPrefix(from, "http://github.com/")
+	parts := strings.Split(from, "/")
+	if len(parts) < 2 {
+		return "", "", errors.New("invalid GitHub slug: expected owner/repo")
+	}
+	return parts[len(parts)-2], parts[len(parts)-1], nil
+}
+
+// isAppImageAsset returns true if the name looks like an AppImage file.
+func isAppImageAsset(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".appimage")
+}
+
+// GitHubFetchOptions controls automatic GitHub release selection.
+type GitHubFetchOptions struct {
+	Slug               string
+	PreferredAssetName string
+	AssetPattern       []string
+	AllowPrerelease    bool
+}
+
+// pickBestGitHubAsset chooses the best AppImage asset for automatic updates.
+// Preference order:
+//  1. Exact match of preferredName
+//  2. All AssetPattern tokens present (arch + variant)
+//  3. Architecture-matching assets (current GOARCH)
+//  4. First AppImage asset as last resort
+func pickBestGitHubAsset(assets []*github.ReleaseAsset, preferredName string, pattern []string) *github.ReleaseAsset {
+	var appImages []*github.ReleaseAsset
+	for _, a := range assets {
+		if a == nil || a.Name == nil {
+			continue
+		}
+		if isAppImageAsset(*a.Name) {
+			appImages = append(appImages, a)
+		}
+	}
+	if len(appImages) == 0 {
+		return nil
+	}
+
+	// 1. Exact preferred name
+	if preferredName != "" {
+		for _, a := range appImages {
+			if *a.Name == preferredName {
+				return a
+			}
+		}
+	}
+
+	// 2. Full pattern match (arch + libc + os tokens from previous install)
+	if len(pattern) > 0 {
+		for _, a := range appImages {
+			if helpers.MatchAssetPattern(*a.Name, pattern) {
+				return a
+			}
+		}
+	}
+
+	// 3. Same arch tokens as preferred name
+	if preferredName != "" {
+		prefLower := strings.ToLower(preferredName)
+		for _, a := range appImages {
+			nameLower := strings.ToLower(*a.Name)
+			if helpers.HasArch(*a.Name) && shareArchTokens(prefLower, nameLower) {
+				return a
+			}
+		}
+	}
+
+	// 4. Architecture filter for current machine
+	var archMatched []*github.ReleaseAsset
+	for _, a := range appImages {
+		if helpers.HasArch(*a.Name) {
+			archMatched = append(archMatched, a)
+		}
+	}
+	if len(archMatched) > 0 {
+		return archMatched[0]
+	}
+
+	// 5. Fallback: first AppImage
+	return appImages[0]
+}
+
+// shareArchTokens returns true if both names contain a common arch token.
+func shareArchTokens(a, b string) bool {
+	tokens := []string{"x86_64", "amd64", "aarch64", "arm64", "armhf", "i386", "i686", "x64"}
+	for _, t := range tokens {
+		if strings.Contains(a, t) && strings.Contains(b, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// GitHubFetchLatestRelease fetches the latest suitable GitHub release and picks
+// the best AppImage asset (exact name → pattern → arch → first).
+func GitHubFetchLatestRelease(ctx context.Context, slug, preferredAssetName string) (types.InstallResult, error) {
+	return GitHubFetchLatestReleaseOpts(ctx, GitHubFetchOptions{
+		Slug:               slug,
+		PreferredAssetName: preferredAssetName,
+	})
+}
+
+// GitHubFetchLatestReleaseOpts is the full-control variant used by the updater.
+func GitHubFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (types.InstallResult, error) {
+	owner, repo, err := parseGitHubSlug(opts.Slug)
+	if err != nil {
+		return types.InstallResult{}, err
+	}
+
+	client := github.NewClient(nil)
+	logger.Debugf("Fetching latest release from %s/%s (prerelease=%v)", owner, repo, opts.AllowPrerelease)
+
+	releases, _, err := client.Repositories.ListReleases(ctx, owner, repo, &github.ListOptions{PerPage: 20})
+	if err != nil {
+		return types.InstallResult{}, err
+	}
+	if len(releases) == 0 {
+		return types.InstallResult{}, errors.New("no release found")
+	}
+
+	// Prefer first non-prerelease unless AllowPrerelease is set
+	var release *github.RepositoryRelease
+	if opts.AllowPrerelease {
+		release = releases[0]
+	} else {
+		for _, r := range releases {
+			if r.Prerelease != nil && !*r.Prerelease {
+				release = r
+				break
+			}
+		}
+		if release == nil {
+			// No stable release — do not silently take prerelease
+			return types.InstallResult{}, errors.New("no stable release found (use --pre to allow prereleases)")
+		}
+	}
+
+	pattern := opts.AssetPattern
+	if len(pattern) == 0 && opts.PreferredAssetName != "" {
+		pattern = helpers.DeriveAssetPattern(opts.PreferredAssetName)
+	}
+
+	asset := pickBestGitHubAsset(release.Assets, opts.PreferredAssetName, pattern)
+	if asset == nil {
+		return types.InstallResult{}, errors.New("no AppImage asset found in latest release")
+	}
+
+	publishedAt := ""
+	if release.PublishedAt != nil {
+		publishedAt = release.PublishedAt.String()
+	}
+	size := "(unknown)"
+	if asset.Size != nil {
+		size = strconv.Itoa(*asset.Size/1_000_000) + " MB"
+	}
+
+	logger.Debugf("Selected asset %s from tag %s", *asset.Name, *release.TagName)
+
+	return types.InstallResult{
+		Asset: types.AppmanDlAsset{
+			Name:     *asset.Name,
+			Download: *asset.BrowserDownloadURL,
+			Size:     size,
+		},
+		Version:   *release.TagName,
+		UpdatedAt: publishedAt,
+	}, nil
+}
+
 // GitHubSurveyUserReleases fetches releases from a GitHub repository and prompts the user
 // to select a release and AppImage asset. It handles the interactive flow:
 //  1. Parse the repository slug from options.From (format: "owner/repo")
@@ -57,14 +236,19 @@ func getAsset(assets []*github.ReleaseAsset, name string) *github.ReleaseAsset {
 // the selected version tag, the published date, or an error if the repository has no releases,
 // no AppImage assets, or the user cancels.
 func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions, _ config.Store) (types.InstallResult, error) {
+	// Non-interactive path: pick latest release + best arch/preferred asset automatically
+	if options.Silent || options.SelectFirst {
+		return GitHubFetchLatestRelease(ctx, options.From, "")
+	}
 
 	logger.Debugf("Creating github client")
 
 	client := github.NewClient(nil)
 
-	slugProcessed := strings.Split(options.From, "/")
-
-	owner, repo := slugProcessed[len(slugProcessed)-2], slugProcessed[len(slugProcessed)-1]
+	owner, repo, err := parseGitHubSlug(options.From)
+	if err != nil {
+		return types.InstallResult{}, err
+	}
 	logger.Debugf("Fetching releases from %s/%s", owner, repo)
 
 	releases, _, err := client.Repositories.ListReleases(ctx, owner, repo, &github.ListOptions{})

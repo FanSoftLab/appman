@@ -34,10 +34,17 @@ const (
 )
 
 // SourceMetadata holds metadata about the source of an AppImage.
+// This profile is the single source of truth for automatic updates.
 type SourceMetadata struct {
 	Slug      string `json:"slug,omitempty"`
 	URL       string `json:"url,omitempty"`
 	CrawledOn string `json:"crawled_on,omitempty"`
+	// AssetName is the last selected release asset filename.
+	// Used during automatic updates to pick the matching architecture/variant.
+	AssetName string `json:"asset_name,omitempty"`
+	// AssetPattern is a list of stable tokens (arch, os, libc) derived from AssetName
+	// so the same build family is selected after a version bump renames the file.
+	AssetPattern []string `json:"asset_pattern,omitempty"`
 }
 
 // Source represents the source of an AppImage (GitHub, direct URL, or Appman index).
@@ -46,11 +53,19 @@ type Source struct {
 	Meta       SourceMetadata `json:"meta,omitempty"`
 }
 
-// UpdateEntry represents a single version update in the app's history.
+// History action constants.
+const (
+	HistoryActionInstall = "install"
+	HistoryActionUpdate  = "update"
+)
+
+// UpdateEntry represents a single version event in the app's history.
 type UpdateEntry struct {
 	Version   string `json:"version"`
 	UpdatedAt string `json:"updated_at"`
 	Size      string `json:"size,omitempty"`
+	// Action is "install" or "update". Empty is treated as "update" for older indexes.
+	Action string `json:"action,omitempty"`
 }
 
 // AppImage represents an installed AppImage with its metadata and system integration paths.
@@ -65,7 +80,14 @@ type AppImage struct {
 	IconPath        string        `json:"icon_path,omitempty"`
 	IconPathHicolor string        `json:"icon_path_hicolor,omitempty"`
 	DesktopFile     string        `json:"desktop_file,omitempty"`
-	Source          Source        `json:"source"`
+	// Integrated is true when the user accepted (or config forced) desktop integration.
+	// Used on update to re-apply the same choice without prompting again.
+	Integrated bool   `json:"integrated,omitempty"`
+	Source     Source `json:"source"`
+
+	// Runtime-only flags (not persisted). Set by Install/Update before ProcessDesktopFile.
+	skipIntegratePrompt bool `json:"-"`
+	forceIntegrate      bool `json:"-"`
 }
 
 // ExtractThumbnail extracts the thumbnail from the AppImage's .DirIcon file
@@ -96,6 +118,11 @@ func (appimage *AppImage) ExtractThumbnail(target string) {
 	ext := appimage.detectIconExtension(buf)
 	if ext == "" {
 		return
+	}
+	// mimetype.Extension() returns a leading dot (".png"); normalize to "png"
+	ext = strings.TrimPrefix(ext, ".")
+	if ext == "" {
+		ext = "png"
 	}
 
 	im, err := appimage.decodePNGDimensions(buf, ext, dirIcon)
@@ -145,7 +172,11 @@ func (appimage *AppImage) detectIconExtension(buf *os.File) string {
 
 		logger.Warn("Failed retrieving mimetype from the .Diricon image, ignoring this error because APPMAN_IGNORE_MIMETYPE_CONFLICTS is set as 1, on environment variables")
 	} else {
-		ext = mtype.Extension()
+		// Extension() includes a leading dot (e.g. ".png") — strip it for path building
+		ext = strings.TrimPrefix(mtype.Extension(), ".")
+		if ext == "" {
+			ext = "png"
+		}
 	}
 
 	if _, err := buf.Seek(0, 0); err != nil {
@@ -352,29 +383,42 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	}
 
 	if cfg.Integrate == config.IntegrateNever {
-		// user has configured not to integrate
-		// newly installed appimages
+		// user has configured not to integrate newly installed appimages
+		appimage.Integrated = false
 		return nil
 	}
 
-	if cfg.Integrate == config.IntegrateAsk {
-		integrateEnabled := false
-		integrateEnabledPrompt := &survey.Confirm{
-			Message: "Do you want to integrate this appimage?",
-			Help:    "This will create shortcuts, icons and desktop files for this appimage",
-		}
+	// Explicit override from Install/Update (bulk update / silent mode)
+	if appimage.forceIntegrate {
+		// proceed to integrate
+	} else if appimage.skipIntegratePrompt {
+		appimage.Integrated = false
+		return nil
+	} else if cfg.Integrate == config.IntegrateAsk {
+		// Re-apply previous choice on updates without prompting
+		if appimage.Integrated || appimage.DesktopFile != "" {
+			// was integrated before — continue
+		} else {
+			integrateEnabled := false
+			integrateEnabledPrompt := &survey.Confirm{
+				Message: "Do you want to integrate this appimage?",
+				Help:    "This will create shortcuts, icons and desktop files for this appimage",
+			}
 
-		err = helpers.AskOne(integrateEnabledPrompt, &integrateEnabled)
-		if err != nil {
-			logger.Warnf("Failed to ask prompt, %s", err)
-			return fmt.Errorf("ask prompt: %w", err)
-		}
+			err = helpers.AskOne(integrateEnabledPrompt, &integrateEnabled)
+			if err != nil {
+				logger.Warnf("Failed to ask prompt, %s", err)
+				return fmt.Errorf("ask prompt: %w", err)
+			}
 
-		if !integrateEnabled {
-			// user has asked not to integrate the appimage explicitly
-			return nil
+			if !integrateEnabled {
+				appimage.Integrated = false
+				return nil
+			}
 		}
 	}
+
+	appimage.Integrated = true
 
 	appImageIcon := desktopEntry.Key("Icon").String()
 	desktopEntry.Key("X-Appman-Id").SetValue(appimage.Executable)

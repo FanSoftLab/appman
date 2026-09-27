@@ -33,4 +33,6 @@ var (
 	ErrGitHubFromFlagMissing = errors.New("github from flag missing")
 	// ErrUpToDate is returned when an AppImage is already up to date.
 	ErrUpToDate = errors.New("up to date")
+	// ErrUserAborted is returned when the user cancels an interactive prompt (e.g. fuzzy finder).
+	ErrUserAborted = errors.New("user aborted")
 )

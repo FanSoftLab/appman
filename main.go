@@ -30,44 +30,14 @@ func main() {
 
 	err := app.Run(os.Args)
 	if err != nil {
-		logger := logging.GetLogger()
-		
-		if errors.Is(err, exceptions.ErrInterrupt) {
-			fmt.Println("Aborted!")
-			os.Exit(130)
-		}
-
-		errMsg := err.Error()
-
-		// Show user-friendly message to stderr
-		if strings.Contains(errMsg, "flag provided but not defined") {
-			flagName := extractFlagName(errMsg)
-			if flagName != "" {
-				if suggestedCmd := findCommandWithFlag(app.Commands, flagName); suggestedCmd != "" {
-					fmt.Fprintf(os.Stderr, "%s  flag %q is not a global flag.\n   Did you mean to use it with the %q command?\n\n   Example:\n     appman %s --%s ...\n",
-						tui.Red("✗ Error"),
-						flagName,
-						suggestedCmd,
-						suggestedCmd,
-						flagName)
-					os.Exit(1)
-				}
-			}
-		}
-
-		// For other errors, show a clean message
-		fmt.Fprintf(os.Stderr, "%s  %s\n", tui.Red("✗ Error"), errMsg)
-		
-		// Log to file (not stdout/stderr)
-		logger.Errorf("Command failed: %v", err)
-		os.Exit(1)
+		handleCLIError(app, err)
 	}
 }
 
 func buildApp() *cli.App {
 	app := &cli.App{
-		Name:      "Appman",
-		Usage:     "A command line interface to install AppImages",
+		Name:  "appman",
+		Usage: "Delightful package manager for AppImages",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "version",
@@ -86,9 +56,56 @@ func buildApp() *cli.App {
 	}
 	app.EnableBashCompletion = true
 	cli.AppHelpTemplate = tui.AppHelpTemplate()
+	cli.CommandHelpTemplate = tui.CommandHelpTemplate()
+	cli.SubcommandHelpTemplate = tui.CommandHelpTemplate()
 	app.Commands = buildCommands()
 
 	return app
+}
+
+
+// handleCLIError prints a user-facing message and exits.
+// Cancellations (Ctrl+C, fuzzy-finder abort) are not treated as failures.
+func handleCLIError(app *cli.App, err error) {
+	logger := logging.GetLogger()
+	errMsg := err.Error()
+
+	// User cancelled — quiet exit
+	if errors.Is(err, exceptions.ErrInterrupt) ||
+		errors.Is(err, exceptions.ErrUserAborted) ||
+		isUserAbort(errMsg) {
+		fmt.Fprintf(os.Stderr, "%s  Cancelled.\n", tui.Yellow("ℹ"))
+		logger.Debugf("User cancelled: %v", err)
+		os.Exit(130)
+	}
+
+	if strings.Contains(errMsg, "flag provided but not defined") {
+		flagName := extractFlagName(errMsg)
+		if flagName != "" {
+			if suggestedCmd := findCommandWithFlag(app.Commands, flagName); suggestedCmd != "" {
+				fmt.Fprintf(os.Stderr, "%s  Flag %q is not a global flag.\n   Use it with the %q command:\n     appman %s --%s ...\n",
+					tui.Red("✗"),
+					flagName,
+					suggestedCmd,
+					suggestedCmd,
+					flagName)
+				logger.Errorf("Command failed: %v", err)
+				os.Exit(1)
+			}
+		}
+	}
+
+	fmt.Fprintf(os.Stderr, "%s  %s\n", tui.Red("✗"), errMsg)
+	logger.Errorf("Command failed: %v", err)
+	os.Exit(1)
+}
+
+func isUserAbort(errMsg string) bool {
+	lower := strings.ToLower(errMsg)
+	return strings.Contains(lower, "abort") ||
+		strings.Contains(lower, "canceled") ||
+		strings.Contains(lower, "cancelled") ||
+		strings.Contains(lower, "interrupt")
 }
 
 func extractFlagName(errMsg string) string {
@@ -131,13 +148,15 @@ func buildCommands() []*cli.Command {
 		buildVersionCommand(),
 		buildInstallCommand(),
 		buildUpdateCommand(),
-		buildSelfUpdateCommand(),
+		// buildSelfUpdateCommand(), // temporarily disabled — see buildSelfUpdateCommand()
 		buildSearchCommand(),
 		buildUpgradeCommand(),
 		buildRemoveCommand(),
 		buildListCommand(),
+		buildInfoCommand(),
+		buildHistoryCommand(),
+		buildRepairCommand(),
 		buildConfigCommand(),
-		buildInitCommand(),
 		buildDaemonCommand(),
 	}
 }
@@ -160,59 +179,138 @@ func buildVersionCommand() *cli.Command {
 func buildInstallCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "install",
-		Usage:   "Installs an AppImage",
+		Usage:   "Install an AppImage from the catalog, GitHub, or a URL",
 		Aliases: []string{"i"},
 		Action:  installAppImageCliContextWrapper,
+		ArgsUsage: "[app-name]",
+		Description: `Install an AppImage onto your system.
+
+The installer downloads the file, extracts an icon, optionally creates a
+.desktop entry, and places a symlink in ~/.local/bin so you can run the app
+by name.
+
+SOURCES
+   Catalog (default)
+      Look up the app by name in the AppImage catalog.
+         appman install firefox
+
+   GitHub Releases
+      Fetch AppImage assets from a GitHub repository.
+         appman install --github --from <owner>/<repo> firefox
+
+      <owner>/<repo>  — repository that publishes .AppImage assets
+      firefox         — local binary name (optional; defaults to the repo name)
+
+      Examples:
+         appman install --github --from <owner>/<repo> firefox
+         appman install --github --from <owner>/<repo> firefox --select-first --silent
+         appman install --github --from <owner>/<repo> --executable firefox
+
+   Direct URL or local file
+         appman install --from https://example.com/Firefox.AppImage --executable firefox
+         appman install --from ./Firefox-x86_64.AppImage --executable firefox
+
+OPTIONS (common)
+   --github              Use --from as GitHub owner/repo
+   --from VALUE          GitHub slug, https URL, or local path
+   --executable NAME     Binary name in ~/.local/bin (default: app name)
+   --select-first        Auto-pick latest release / first matching asset
+   --silent, -q          No interactive questions (scripts/CI)
+   --no-filter           Offer AppImages for all architectures
+   --update, -u          Allow reinstall if the app is already installed
+
+WHAT GETS CREATED
+   • AppImage file under localstore (see: appman config)
+   • Symlink: ~/.local/bin/<executable>
+   • Icon + .desktop entry (if integrate=yes, or you answer yes when asked)`,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "executable", Usage: "Name of the executable"},
-			&cli.StringFlag{Name: "from", Usage: "Provide a repository slug, or a direct URL to an appimage."},
-			&cli.BoolFlag{Name: "github", Usage: "Use --from as repository slug to fetch from GitHub"},
-			&cli.BoolFlag{Name: "select-first", Usage: "Disable all prompts, and select the first item from the prompt if there are more than one choice."},
-			&cli.BoolFlag{Name: "update", Aliases: []string{"u"}, Usage: "Update installed apps while updating metadata."},
-			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Do not ask interactive questions, and produce less logging"},
-			&cli.BoolFlag{Name: "no-filter", Usage: "Show all appimages regardless of architecture"},
+			&cli.StringFlag{Name: "executable", Usage: "Binary name in ~/.local/bin (default: app name)"},
+			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo (with --github), https URL, or local .AppImage path"},
+			&cli.BoolFlag{Name: "github", Usage: "Treat --from as a GitHub owner/repo slug"},
+			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release and matching AppImage asset"},
+			&cli.BoolFlag{Name: "update", Aliases: []string{"u"}, Usage: "Allow reinstall if already installed"},
+			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Non-interactive mode (no prompts)"},
+			&cli.BoolFlag{Name: "no-filter", Usage: "Show AppImages for all architectures, not only the current CPU"},
 		},
 	}
 }
 
 func buildUpdateCommand() *cli.Command {
 	return &cli.Command{
-		Name:    "update",
-		Usage:   "Update, downgrade or change a version of an AppImage",
-		Action:  updateAppImageCliContextWrapper,
-		Aliases: []string{"u", "downgrade", "switch"},
-		Description: `Update a specific AppImage or all installed AppImages.
+		Name:      "update",
+		Usage:     "Update a specific installed AppImage",
+		Action:    updateAppImageCliContextWrapper,
+		Aliases:   []string{"u"},
+		ArgsUsage: "<app-name>",
+		Description: `Update one installed AppImage.
 
-If an app name is provided as an argument, only that AppImage is updated.
-If no app name is provided, ALL installed AppImages are checked for updates
-(same as the 'upgrade' command).`,
+The app name is required. To update every installed app, use:
+   appman upgrade
+
+Update strategy:
+   1. AppImageUpdate / zsync when the file embeds .upd_info (skip with --no-au)
+   2. Source channel from the install profile (GitHub / catalog)
+   3. Version compare uses semver when possible, otherwise release dates
+
+EXAMPLES:
+   appman update firefox
+   appman update firefox --silent
+   appman update firefox --force
+   appman update firefox --pre
+   appman update firefox --no-au`,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "executable", Usage: "Name of the executable which would be used as the unique identifier of the appimage on your system"},
-			&cli.BoolFlag{Name: "select-first", Usage: "Disable all prompts, and select the first item from the prompt if there are more than one choice."},
-			&cli.BoolFlag{Name: "with-au", Aliases: []string{"with-appimageupdate", "appimageupdate", "au"}, Usage: "Use AppImageUpdate to delta update your appimage using zsync."},
-			&cli.BoolFlag{Name: "force-remove", Usage: "Force a remove of a package before updating it"},
-			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Do not ask interactive questions, and produce less logging"},
-			&cli.BoolFlag{Name: "no-filter", Usage: "Show all appimages regardless of architecture"},
+			&cli.StringFlag{Name: "executable", Usage: "Executable name used as the unique identifier"},
+			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release/asset when multiple exist"},
+			&cli.BoolFlag{Name: "with-au", Aliases: []string{"with-appimageupdate", "appimageupdate", "au"}, Usage: "Force AppImageUpdate (zsync) when .upd_info exists"},
+			&cli.BoolFlag{Name: "no-au", Usage: "Skip AppImageUpdate/zsync; use source (GitHub/catalog) only"},
+			&cli.BoolFlag{Name: "force", Usage: "Reinstall even if the version tag looks the same"},
+			&cli.BoolFlag{Name: "pre", Usage: "Allow GitHub prerelease versions"},
+			&cli.BoolFlag{Name: "force-remove", Usage: "Remove the old package before installing the new one"},
+			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Non-interactive mode with less output"},
+			&cli.BoolFlag{Name: "no-filter", Usage: "Show AppImages for all architectures"},
 		},
 	}
 }
 
+// self-update is temporarily disabled — automatic appman upgrades are not
+// supported for the time being. Re-enable when a stable release channel exists.
 func buildSelfUpdateCommand() *cli.Command {
 	return &cli.Command{
-		Name:   "self-update",
-		Usage:  "Check for updates and update appman",
-		Action: selfUpdateCliContextWrapper,
-		Hidden: BuildSource != "github",
+		Name:  "self-update",
+		Usage: "Check for updates and update appman (currently disabled)",
+		// Action: selfUpdateCliContextWrapper,
+		Action: func(*cli.Context) error {
+			fmt.Println("self-update is temporarily disabled.")
+			fmt.Println("Install a newer build manually from the project releases when available.")
+			return nil
+		},
+		Hidden: true, // hide from help until re-enabled
+		// Hidden: BuildSource != "github",
 	}
 }
 
 func buildSearchCommand() *cli.Command {
 	return &cli.Command{
-		Name:   "search",
-		Usage:  "Search the appman index",
-		Action: searchAppImagesCliContextWrapper,
+		Name:      "search",
+		Usage:     "Search the AppImage catalog",
+		Action:    searchAppImagesCliContextWrapper,
+		ArgsUsage: "[query]",
+		Description: `Search the AppImage catalog for available applications.
+
+MODES
+   appman search              Interactive fuzzy finder with preview
+                              Enter — full details · Esc — cancel
+
+   appman search <query>      Non-interactive search by name / id / category
+   appman search --name <q>   Same as positional query
+
+EXAMPLES:
+   appman search
+   appman search Obsidian
+   appman search firefox
+   appman search --name office`,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "name", Aliases: []string{"n"}, Usage: "Search for an app by name directly (skips fuzzy finder)"},
+			&cli.StringFlag{Name: "name", Aliases: []string{"n"}, Usage: "Search query (same as positional argument)"},
 		},
 	}
 }
@@ -220,26 +318,110 @@ func buildSearchCommand() *cli.Command {
 func buildUpgradeCommand() *cli.Command {
 	return &cli.Command{
 		Name:   "upgrade",
-		Usage:  "Updates all AppImages",
+		Usage:  "Update all installed AppImages",
 		Action: upgradeAppImageCliContextWrapper,
+		Description: `Check every installed AppImage for updates and apply them (non-interactive).
+
+Unlike "appman update <name>", this command updates every app.
+
+EXAMPLES:
+   appman upgrade`,
 	}
 }
 
 func buildRemoveCommand() *cli.Command {
 	return &cli.Command{
 		Name:   "remove",
-		Usage:  "Removes an AppImage",
+		Usage:  "Remove an installed AppImage",
 		Action: removeAppImageCliContextWrapper,
+		Description: `Uninstall an AppImage and clean up its integration files.
+
+Removes the AppImage binary, icon, .desktop entry, index metadata,
+and the symlink in ~/.local/bin.
+
+EXAMPLES:
+   appman remove firefox
+   appman remove firefox`,
 	}
 }
 
 func buildListCommand() *cli.Command {
 	return &cli.Command{
 		Name:   "list",
-		Usage:  "List the installed AppImages",
+		Usage:  "List installed AppImages",
 		Action: listAppImageCliContextWrapper,
+		Description: `Show all AppImages managed by appman, sorted by name.
+
+Columns: NAME, VERSION, SIZE, UPDATED
+
+EXAMPLES:
+   appman list
+   appman list --no-color`,
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "no-color", Usage: "Do not show AppImage executable names in color"},
+			&cli.BoolFlag{Name: "no-color", Usage: "Plain text output without colors"},
+		},
+	}
+}
+
+func buildInfoCommand() *cli.Command {
+	return &cli.Command{
+		Name:   "info",
+		Usage:  "Show detailed information about an installed AppImage",
+		Action: infoAppImageCliContextWrapper,
+		Description: `Display full metadata for an installed AppImage.
+
+Shows version, size, install/update dates, file paths, source
+(catalog / GitHub / URL), and update history when available.
+
+EXAMPLES:
+   appman info firefox
+   appman info firefox`,
+	}
+}
+
+func buildHistoryCommand() *cli.Command {
+	return &cli.Command{
+		Name:    "history",
+		Usage:   "Show install/update history (all apps or one app)",
+		Aliases: []string{"hist"},
+		Action:  historyAppImageCliContextWrapper,
+		Description: `Show version history for installed AppImages, newest first.
+
+Without arguments, lists events for every installed app.
+With an app name, shows only that app's history.
+
+History is stored in each app's index file and is deleted when the app is removed.
+
+EXAMPLES:
+   appman history
+   appman history firefox
+   appman hist firefox`,
+	}
+}
+
+func buildRepairCommand() *cli.Command {
+	return &cli.Command{
+		Name:   "repair",
+		Usage:  "Fix install metadata so automatic updates work",
+		Action: repairAppImageCliContextWrapper,
+		Description: `Repair source metadata for installed AppImages.
+
+Fixes common problems that break automatic updates:
+  • Direct-URL installs that are actually GitHub release assets
+  • Missing asset name / architecture pattern
+  • Empty or wrong source type (catalog vs GitHub)
+
+Without arguments, repairs every installed app.
+With an app name, repairs only that app.
+With --github --from owner/repo, forces the GitHub source for that app.
+
+EXAMPLES:
+   appman repair
+   appman repair firefox
+   appman repair firefox --github --from <owner>/<repo>`,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "github", Usage: "Set source to GitHub (requires --from owner/repo)"},
+			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo slug or catalog name to store as source"},
 		},
 	}
 }
@@ -247,72 +429,62 @@ func buildListCommand() *cli.Command {
 func buildConfigCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "config",
-		Usage:   "Show or update appman configuration",
+		Usage:   "Show or change appman configuration",
 		Action:  configCliContextWrapper,
 		Aliases: []string{"cfg"},
-		Description: `Manage appman configuration settings.
+		Description: `View and edit appman settings stored in ~/.config/appman/config.ini.
 
 CONFIGURATION KEYS:
-   mirror            Mirror URL for AppImage catalog (with %s placeholder)
-   mirrorroot        Base mirror URL for AppImage catalog
-   localstore        Directory to store downloaded AppImages
-   iconstore         Directory to store extracted icons
-   indexstore        Directory to store AppImage index files
-   applicationstore  Directory for .desktop files
-   customicontheme   Use custom icon themes (true/false)
-   integrate         Default integration behavior (yes/no/ask)
-   appimagesuffix    Suffix appended to AppImage names in menus
+   mirror             Catalog mirror URL template (must contain %s for the app name)
+   mirrorroot         Base URL of the AppImage catalog
+   localstore         Directory where AppImage files are stored
+   iconstore          Directory for extracted icons
+   indexstore         Directory for per-app JSON index files
+   applicationstore   Directory for .desktop entries
+   customicontheme    Use a custom icon theme (true / false)
+   integrate          Desktop integration: yes | no | ask
+   appimagesuffix     Suffix shown next to the app name in menus
 
 INTEGRATE VALUES:
-   yes   - Always integrate AppImages (create desktop entries, symlinks)
-   no    - Never integrate AppImages
-   ask   - Prompt for each AppImage (default)
+   yes   Always create desktop entries and symlinks
+   no    Never integrate
+   ask   Prompt on each install (default)
 
 EXAMPLES:
-   # Show current configuration
    appman config
    appman config --show
-
-   # Set a configuration value
    appman config --set localstore=/opt/appimages
    appman config --set integrate=yes
    appman config --set customicontheme=true
-   appman config --set appimagesuffix=""
-
-   # Reset configuration to defaults
    appman config --reset
-
-CONFIG FILE LOCATION:
-   ~/.config/appman/config.ini
 
 NOTES:
    - Changes take effect immediately
-   - Path values support tilde (~) expansion
-   - Run 'appman init' for interactive first-time setup`,
+   - Path values support tilde (~) expansion`,
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "show", Usage: "Show current configuration (default if no flags)", Aliases: []string{"s"}},
-			&cli.StringFlag{Name: "set", Usage: "Set a config value (format: key=value)", Aliases: []string{"S"}},
-			&cli.BoolFlag{Name: "reset", Usage: "Reset configuration to defaults", Aliases: []string{"r"}},
+			&cli.BoolFlag{Name: "show", Usage: "Show current configuration (default action)", Aliases: []string{"s"}},
+			&cli.StringFlag{Name: "set", Usage: "Set a value (format: key=value)", Aliases: []string{"S"}},
+			&cli.BoolFlag{Name: "reset", Usage: "Reset all settings to defaults", Aliases: []string{"r"}},
 		},
-	}
-}
-
-func buildInitCommand() *cli.Command {
-	return &cli.Command{
-		Name:   "init",
-		Usage:  "Configure appman interactively (first-time setup)",
-		Action: configCliContextWrapper,
 	}
 }
 
 func buildDaemonCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "daemon",
-		Usage:   "Runs a daemon which periodically checks for updates for installed appimages",
+		Usage:   "Run or install a background update checker",
 		Action:  daemonCliContextWrapper,
 		Aliases: []string{"d"},
+		Description: `Periodically check installed AppImages for updates.
+
+Without flags, runs the checker in the foreground.
+With --install, installs a systemd user service so checks run automatically.
+
+EXAMPLES:
+   appman daemon
+   appman daemon --install`,
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "install"},
+			&cli.BoolFlag{Name: "install", Usage: "Install a systemd user unit for automatic update checks"},
 		},
 	}
 }

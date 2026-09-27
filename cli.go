@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
-	"time"
 
 	"github.com/AlecAivazis/survey/v2"
 
@@ -28,7 +28,7 @@ func installAppImageCliContextWrapper(context *cli.Context) error {
 
 	// do not continue if we couldn't find the appname
 	if appName == "" && !context.Bool("github") {
-		fmt.Printf("%s is not provided\n", tui.Yellow("appname"))
+		fmt.Printf("%s  App name is required.\n   Example: appman install firefox\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -58,20 +58,13 @@ func installAppImageCliContextWrapper(context *cli.Context) error {
 func updateAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
 
-	// If no app name provided, update all installed apps (like upgrade)
+	// update always targets a single app; use "upgrade" for all apps
 	if appName == "" {
-		appmanConfigPath, err := config.GetPath()
-		if err != nil {
-			return fmt.Errorf("get config path: %w", err)
-		}
-
-		appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
-		if err != nil {
-			return fmt.Errorf("load config: %w", err)
-		}
-
-		_, err = appimage.Upgrade(context.Context, *appmanConfig, context.Bool("silent"))
-		return err
+		fmt.Printf("%s  App name is required.\n   Update one app:  %s\n   Update all apps: %s\n",
+			tui.Red("✗"),
+			tui.Yellow("appman update firefox"),
+			tui.Yellow("appman upgrade"))
+		return nil
 	}
 
 	updateAppImageOptionsInstance, err := updateAppImageOptionsFromCLIContext(context)
@@ -97,7 +90,7 @@ func updateAppImageCliContextWrapper(context *cli.Context) error {
 func removeAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
 	if appName == "" {
-		fmt.Printf("%s missing", tui.Green(appName))
+		fmt.Printf("%s  App name is required.\n   Example: appman remove firefox\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -138,41 +131,42 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if len(apps) == 0 {
-		fmt.Println("No AppImages installed")
+		fmt.Printf("%s  No AppImages installed yet.\n   Install one with: %s\n", tui.Blue("ℹ"), tui.Yellow("appman install <appname>"))
 		return nil
 	}
 
-	// Print header
-	if context.Bool("no-color") {
-		fmt.Printf("%-30s %-15s %s\n", "NAME", "VERSION", "UPDATED")
-		fmt.Println(strings.Repeat("-", 80))
-	} else {
-		fmt.Printf("%-30s %-15s %s\n", tui.Blue("NAME"), tui.Blue("VERSION"), tui.Blue("UPDATED"))
-		fmt.Println(tui.Blue(strings.Repeat("-", 80)))
-	}
+	// Sort alphabetically by executable name for predictable output
+	sort.Slice(apps, func(i, j int) bool {
+		return strings.ToLower(apps[i].Executable) < strings.ToLower(apps[j].Executable)
+	})
 
+	noColor := context.Bool("no-color")
+	tbl := tui.NewTable(
+		pick(noColor, "NAME", tui.Blue("NAME")),
+		pick(noColor, "VERSION", tui.Blue("VERSION")),
+		pick(noColor, "SIZE", tui.Blue("SIZE")),
+		pick(noColor, "UPDATED", tui.Blue("UPDATED")),
+	)
 	for _, app := range apps {
 		version := app.Version
 		if version == "" {
-			version = "unknown"
+			version = "—"
 		}
-		updatedAt := app.UpdatedAt
-		if updatedAt == "" {
-			updatedAt = "unknown"
-		} else {
-			// Try to format the date nicely
-			if t, err := time.Parse(time.RFC3339, updatedAt); err == nil {
-				updatedAt = t.Format("2006-01-02")
-			}
+		size := app.Size
+		if size == "" {
+			size = "—"
 		}
-
-		if context.Bool("no-color") {
-			fmt.Printf("%-30s %-15s %s\n", app.Executable, version, updatedAt)
-		} else {
-			fmt.Printf("%-30s %-15s %s\n", tui.Yellow(app.Executable), tui.Green(version), updatedAt)
+		nameCol := app.Executable
+		verCol := version
+		if !noColor {
+			nameCol = tui.Yellow(app.Executable)
+			verCol = tui.Green(version)
 		}
+		tbl.AddRow(nameCol, verCol, size, helpers.FormatDisplayTime(app.UpdatedAt))
 	}
+	tbl.Render()
 
+	fmt.Printf("\n%s  %d app(s) installed\n", tui.Blue("ℹ"), len(apps))
 	return nil
 }
 
@@ -188,7 +182,11 @@ func searchAppImagesCliContextWrapper(context *cli.Context) error {
 	}
 
 	mirror := appmanConfig.MirrorRoot
+	// Prefer --name / -n, fall back to positional: appman search Obsidian
 	name := context.String("name")
+	if name == "" {
+		name = context.Args().First()
+	}
 	err = search.WithCliAndName(mirror, name)
 
 	return err
@@ -205,7 +203,8 @@ func upgradeAppImageCliContextWrapper(c *cli.Context) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	_, err = appimage.Upgrade(c.Context, *appmanConfig, false)
+	// upgrade is always non-interactive (apt-like)
+	_, err = appimage.Upgrade(c.Context, *appmanConfig, true)
 	if err != nil {
 		return fmt.Errorf("upgrade appimages: %w", err)
 	}
@@ -245,19 +244,26 @@ func showConfig(configPath string) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	fmt.Println("Appman Configuration")
-	fmt.Println(strings.Repeat("=", 50))
-	fmt.Printf("%-25s %s\n", "Config file:", configPath)
-	fmt.Printf("%-25s %s\n", "Version:", fmt.Sprintf("%d", cfg.Version))
-	fmt.Printf("%-25s %s\n", "Mirror:", cfg.Mirror)
-	fmt.Printf("%-25s %s\n", "MirrorRoot:", cfg.MirrorRoot)
-	fmt.Printf("%-25s %s\n", "LocalStore:", cfg.LocalStore)
-	fmt.Printf("%-25s %s\n", "IconStore:", cfg.IconStore)
-	fmt.Printf("%-25s %s\n", "IndexStore:", cfg.IndexStore)
-	fmt.Printf("%-25s %s\n", "ApplicationStore:", cfg.ApplicationStore)
-	fmt.Printf("%-25s %v\n", "CustomIconTheme:", cfg.CustomIconTheme)
-	fmt.Printf("%-25s %s\n", "Integrate:", cfg.Integrate)
-	fmt.Printf("%-25s %q\n", "AppImageSuffix:", cfg.AppImageSuffix)
+	fmt.Printf("\n%s\n", tui.Blue("── Appman Configuration ──"))
+	fmt.Printf("%s  %s\n\n", tui.Blue("Config file"), configPath)
+
+	fmt.Printf("%s\n", tui.Yellow("Catalog"))
+	fmt.Printf("  %-20s %s\n", "mirror", cfg.Mirror)
+	fmt.Printf("  %-20s %s\n\n", "mirrorroot", cfg.MirrorRoot)
+
+	fmt.Printf("%s\n", tui.Yellow("Storage"))
+	fmt.Printf("  %-20s %s\n", "localstore", cfg.LocalStore)
+	fmt.Printf("  %-20s %s\n", "iconstore", cfg.IconStore)
+	fmt.Printf("  %-20s %s\n", "indexstore", cfg.IndexStore)
+	fmt.Printf("  %-20s %s\n\n", "applicationstore", cfg.ApplicationStore)
+
+	fmt.Printf("%s\n", tui.Yellow("Integration"))
+	fmt.Printf("  %-20s %v\n", "customicontheme", cfg.CustomIconTheme)
+	fmt.Printf("  %-20s %s\n", "integrate", cfg.Integrate)
+	fmt.Printf("  %-20s %q\n\n", "appimagesuffix", cfg.AppImageSuffix)
+
+	fmt.Printf("%s  Change a value: %s\n", tui.Blue("ℹ"), tui.Yellow("appman config --set key=value"))
+	fmt.Printf("%s  Reset to defaults: %s\n", tui.Blue("ℹ"), tui.Yellow("appman config --reset"))
 
 	return nil
 }
@@ -310,7 +316,7 @@ func setConfigValue(configPath, keyValue string) error {
 		return fmt.Errorf("write config: %w", err)
 	}
 
-	fmt.Printf("✓ Updated %s = %s\n", key, value)
+	fmt.Printf("%s  Updated %s = %s\n", tui.Green("✓"), tui.Yellow(key), value)
 	return nil
 }
 
@@ -324,7 +330,7 @@ func resetConfig(configPath string) error {
 		return fmt.Errorf("write config: %w", err)
 	}
 
-	fmt.Println("Configuration reset to defaults")
+	fmt.Printf("%s  Configuration reset to defaults\n", tui.Green("✓"))
 	return nil
 }
 
@@ -445,6 +451,235 @@ func performSelfUpdate(_ context.Context, ex, _ string) error {
 	err = os.Rename(tempDestination, ex)
 	if err != nil {
 		return fmt.Errorf("rename new executable: %w", err)
+	}
+
+	return nil
+}
+
+func infoAppImageCliContextWrapper(context *cli.Context) error {
+	appName := context.Args().First()
+	if appName == "" {
+		fmt.Printf("%s  App name is required.\n   Example: appman info firefox\n", tui.Red("✗"))
+		return nil
+	}
+
+	appmanConfigPath, err := config.GetPath()
+	if err != nil {
+		return fmt.Errorf("get config path: %w", err)
+	}
+
+	appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	apps, err := appimage.List(*appmanConfig)
+	if err != nil {
+		return fmt.Errorf("list appimages: %w", err)
+	}
+
+	var app *appimage.AppImage
+	for i := range apps {
+		if strings.EqualFold(apps[i].Executable, appName) {
+			app = &apps[i]
+			break
+		}
+	}
+
+	if app == nil {
+		fmt.Printf("%s  %s is not installed.\n   Install with: %s\n",
+			tui.Red("✗"), tui.Yellow(appName), tui.Yellow("appman install "+appName))
+		return nil
+	}
+
+	formatDate := helpers.FormatDisplayTime
+
+	sourceLabel := app.Source.Identifier
+	switch app.Source.Identifier {
+	case appimage.SourceGitHub:
+		sourceLabel = "GitHub"
+	case appimage.SourceAppmanIndex:
+		sourceLabel = "Appman catalog"
+	case appimage.SourceDirectURL:
+		sourceLabel = "Direct URL"
+	}
+	if sourceLabel == "" {
+		sourceLabel = "unknown"
+	}
+
+	fmt.Printf("\n%s %s\n\n", tui.Blue("── AppImage Info ──"), tui.Yellow(app.Executable))
+
+	fmt.Printf("%s\n", tui.Yellow("General"))
+	fmt.Printf("  %-16s %s\n", "Name", app.Executable)
+	fmt.Printf("  %-16s %s\n", "Version", orDash(app.Version))
+	fmt.Printf("  %-16s %s\n", "Size", orDash(app.Size))
+	fmt.Printf("  %-16s %s\n", "Installed", formatDate(app.InstalledAt))
+	fmt.Printf("  %-16s %s\n\n", "Updated", formatDate(app.UpdatedAt))
+
+	fmt.Printf("%s\n", tui.Yellow("Location"))
+	fmt.Printf("  %-16s %s\n", "AppImage", orDash(app.Filepath))
+	fmt.Printf("  %-16s %s\n", "Icon", orDash(app.IconPath))
+	fmt.Printf("  %-16s %s\n\n", "Desktop file", orDash(app.DesktopFile))
+
+	fmt.Printf("%s\n", tui.Yellow("Source"))
+	fmt.Printf("  %-16s %s\n", "Type", sourceLabel)
+	if app.Source.Meta.Slug != "" {
+		fmt.Printf("  %-16s %s\n", "Slug / URL", app.Source.Meta.Slug)
+	}
+	if app.Source.Meta.URL != "" {
+		fmt.Printf("  %-16s %s\n", "URL", app.Source.Meta.URL)
+	}
+	if app.Source.Meta.CrawledOn != "" {
+		fmt.Printf("  %-16s %s\n", "Crawled", formatDate(app.Source.Meta.CrawledOn))
+	}
+	fmt.Println()
+
+	if len(app.UpdateHistory) > 0 {
+		fmt.Printf("%s\n", tui.Yellow("Update history"))
+		// Show newest first
+		for i := len(app.UpdateHistory) - 1; i >= 0; i-- {
+			entry := app.UpdateHistory[i]
+			fmt.Printf("  %-14s  %s  %s\n", orDash(entry.Version), formatDate(entry.UpdatedAt), orDash(entry.Size))
+		}
+		fmt.Println()
+	}
+
+	fmt.Printf("%s  Update: %s\n", tui.Blue("ℹ"), tui.Yellow("appman update "+app.Executable))
+	fmt.Printf("%s  Remove: %s\n", tui.Blue("ℹ"), tui.Yellow("appman remove "+app.Executable))
+
+	return nil
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
+}
+
+func pick(noColor bool, plain, colored string) string {
+	if noColor {
+		return plain
+	}
+	return colored
+}
+
+func historyAppImageCliContextWrapper(context *cli.Context) error {
+	appName := context.Args().First()
+
+	appmanConfigPath, err := config.GetPath()
+	if err != nil {
+		return fmt.Errorf("get config path: %w", err)
+	}
+
+	appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	events, err := appimage.CollectHistory(*appmanConfig, appName)
+	if err != nil {
+		return fmt.Errorf("collect history: %w", err)
+	}
+
+	if appName != "" && len(events) == 0 {
+		apps, listErr := appimage.List(*appmanConfig)
+		if listErr == nil {
+			found := false
+			for _, a := range apps {
+				if strings.EqualFold(a.Executable, appName) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				fmt.Printf("%s  %s is not installed.\n   Install with: %s\n",
+					tui.Red("✗"), tui.Yellow(appName), tui.Yellow("appman install "+appName))
+				return nil
+			}
+		}
+		fmt.Printf("%s  No history recorded for %s yet.\n", tui.Blue("ℹ"), tui.Yellow(appName))
+		return nil
+	}
+
+	if len(events) == 0 {
+		fmt.Printf("%s  No history yet — install or update an AppImage first.\n", tui.Blue("ℹ"))
+		return nil
+	}
+
+	title := "All apps"
+	if appName != "" {
+		title = appName
+	}
+	fmt.Printf("\n%s %s\n\n", tui.Blue("── History ──"), tui.Yellow(title))
+
+	tbl := tui.NewTable(
+		tui.Blue("DATE"),
+		tui.Blue("APP"),
+		tui.Blue("VERSION"),
+		tui.Blue("ACTION"),
+		tui.Blue("SIZE"),
+	)
+	for _, e := range events {
+		action := e.Action
+		if action == "" {
+			action = "update"
+		}
+		actionCol := action
+		switch action {
+		case appimage.HistoryActionInstall:
+			actionCol = tui.Green(action)
+		case appimage.HistoryActionUpdate:
+			actionCol = tui.Yellow(action)
+		}
+		tbl.AddRow(
+			helpers.FormatDisplayTime(e.UpdatedAt),
+			tui.Yellow(e.App),
+			orDash(e.Version),
+			actionCol,
+			orDash(e.Size),
+		)
+	}
+	tbl.Render()
+
+
+	fmt.Printf("\n%s  %d event(s)\n", tui.Blue("ℹ"), len(events))
+	return nil
+}
+
+func repairAppImageCliContextWrapper(context *cli.Context) error {
+	appName := context.Args().First()
+
+	appmanConfigPath, err := config.GetPath()
+	if err != nil {
+		return fmt.Errorf("get config path: %w", err)
+	}
+
+	appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	opts := appimage.RepairOptions{
+		Executable: appName,
+		FromGithub: context.Bool("github"),
+		From:       context.String("from"),
+	}
+
+	if opts.FromGithub && opts.From == "" {
+		fmt.Printf("%s  --github requires --from owner/repo\n", tui.Red("✗"))
+		return nil
+	}
+
+	repaired, err := appimage.Repair(*appmanConfig, opts)
+	if err != nil {
+		return err
+	}
+
+	if len(repaired) == 0 && appName == "" {
+		fmt.Printf("%s  Nothing to repair — all install profiles look OK.\n", tui.Blue("ℹ"))
+	} else if len(repaired) > 0 && appName == "" {
+		fmt.Printf("\n%s  Repaired %d app(s)\n", tui.Green("✓"), len(repaired))
 	}
 
 	return nil

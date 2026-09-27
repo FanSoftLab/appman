@@ -14,8 +14,10 @@ type Options struct {
 	DoNotFilter       bool
 	FromGithub        bool
 	Silent            bool
-	UseAppImageUpdate bool
+	UseAppImageUpdate bool // force AppImageUpdate/zsync when true
+	NoAppImageUpdate  bool // skip zsync even if .upd_info exists
 	ForceRemove       bool
+	AllowPrerelease   bool // include GitHub prereleases
 }
 
 // InstallOptions holds the options for installing an AppImage.
@@ -29,6 +31,15 @@ type InstallOptions struct {
 	Silent                 bool
 	UpdateInplace          bool
 	SelectFirst            bool
+	// Version and UpdatedAt are optional; used when the asset is already known
+	// (e.g. during fallback updates) so the index is written with correct metadata.
+	Version   string
+	UpdatedAt string
+	// ForceIntegrate: create desktop entries without prompting.
+	// SkipIntegrate: do not create desktop entries and do not prompt.
+	// When both are false, config.Integrate (yes/no/ask) applies.
+	ForceIntegrate bool
+	SkipIntegrate  bool
 }
 
 // InstallResult holds the result of an AppImage installation including the asset and version metadata.

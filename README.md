@@ -24,7 +24,13 @@
 
 </div>
 
-> Looking for the older Zap v1 (Python) implementation? Head over to [v1 branch](https://github.com/srevinsaju/zap/tree/v1).
+## Origin
+
+**Appman is a fork of [Zap](https://github.com/srevinsaju/zap)** by [Srevin Saju](https://github.com/srevinsaju).
+
+Zap is a delightful command-line package manager for AppImages. Appman continues that work under a new name, with additional features and maintenance. The original project remains available at [github.com/srevinsaju/zap](https://github.com/srevinsaju/zap); the Python-based Zap v1 lives on the [v1 branch](https://github.com/srevinsaju/zap/tree/v1).
+
+Both projects are released under the **MIT License**. Forking, renaming, and redistributing are explicitly allowed; the original copyright notice is retained in [`LICENSE`](./LICENSE). See [License & attribution](#license--attribution) below.
 
 ## Summary
 
@@ -54,13 +60,12 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
   - [Global Flags](#global-flags)
   - [Install](#install)
   - [Update](#update)
-  - [Self-Update](#self-update)
   - [Search](#search-1)
   - [Upgrade](#upgrade)
   - [Remove](#remove)
   - [List](#list)
-  - [Init](#init)
   - [Daemon](#daemon-1)
+- [Versioning](#versioning)
 - [Advanced Usage Examples](#advanced-usage-examples)
   - [CI/CD Integration](#cicd-integration)
   - [Scripting & Automation](#scripting--automation)
@@ -71,7 +76,7 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 - [Architecture Support](#architecture-support)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
-- [License](#license)
+- [License & attribution](#license--attribution)
 
 ## Getting Started
 
@@ -133,11 +138,33 @@ appman install element
 ```
 Will ask you the version of Element you would like to install + download them and do all the hard work of integrating into your system (creating desktop files, icons, symlinks).
 
-**Install from GitHub releases:**
+**Install from GitHub Releases:**
+
+Use `--github` and `--from OWNER/REPO`. Optionally pass a local name for the binary.
+
 ```bash
-appman install --github --from vscodium/vscodium
+# Interactive: choose release and AppImage asset
+appman install --github --from usebruno/bruno bruno
+
+# Same, binary name defaults to the repo name ("bruno")
+appman install --github --from usebruno/bruno
+
+# Other examples
+appman install --github --from vscodium/vscodium vscodium
+appman install --github --from appimage/AppImageKit appimagetool --executable appimagetool
+
+# Non-interactive (CI / scripts): latest stable + matching arch, no prompts
+appman install --github --from usebruno/bruno bruno --select-first --silent
 ```
-Will present options to choose the best version for your system.
+
+| Flag | Meaning |
+|------|---------|
+| `--github` | Treat `--from` as a GitHub `owner/repo` slug |
+| `--from owner/repo` | Repository that publishes `.AppImage` assets on Releases |
+| `bruno` (argument) | Local name / symlink in `~/.local/bin` (optional; defaults to repo name) |
+| `--executable NAME` | Override the binary name |
+| `--select-first` | Auto-pick latest release and best matching asset |
+| `--silent` / `-q` | No interactive questions |
 
 **Install from direct URL:**
 ```bash
@@ -174,11 +201,19 @@ appman install firefox --no-integrate
 
 AppImages can be optionally [automatically updated using the `appmand` daemon](#daemon), but to achieve this manually:
 
-**Standard update (uses embedded update info for delta updates):**
+**Update one app** (name required):
 ```bash
 appman update firefox
+appman update firefox --silent
 ```
-This will make use of the update information embedded within the AppImage, which if exists, will be used to 'delta-update' the latest version by downloading only the parts which have changed.
+Uses embedded update info (zsync) when available; otherwise checks the original install source (catalog / GitHub).
+
+**Update all installed apps:**
+```bash
+appman upgrade
+```
+Non-interactive bulk update (like `apt upgrade`).
+
 
 **Force full re-download (for AppImages without delta support):**
 ```bash
@@ -287,12 +322,10 @@ Remove multiple apps:
 appman remove firefox element zoom
 ```
 
-### Self-Update
+### Updating appman itself
 
-Update appman itself:
-```bash
-appman self-update
-```
+Automatic self-update (`appman self-update`) is **temporarily disabled**.
+Install a newer build manually from the [Releases](https://github.com/nikolya/appman/releases) page when available, or rebuild from source.
 
 ## Command Reference
 
@@ -321,20 +354,19 @@ Run `appman --help` or `appman <command> --help` for detailed usage.
 
 ### Update
 
+Requires an app name: `appman update <name>`. Use `appman upgrade` for all apps.
+
 | Flag | Alias | Description |
 |------|-------|-------------|
 | `--executable` | | Executable name (unique identifier) |
 | `--select-first` | | Disable prompts, select first option |
 | `--with-au` | `--with-appimageupdate`, `--au` | Use AppImageUpdate for delta updates |
+| `--no-au` | | Skip zsync; use catalog/GitHub only |
+| `--force` | | Reinstall even if version looks the same |
+| `--pre` | | Allow GitHub prereleases |
 | `--force-remove` | | Force remove before updating |
 | `--silent` | `-q`, `--no-interactive` | Non-interactive mode |
 | `--no-filter` | | Show all AppImages regardless of architecture |
-
-### Self-Update
-
-| Flag | Description |
-|------|-------------|
-| (none) | Checks for updates and updates appman |
 
 ### Search
 
@@ -344,9 +376,11 @@ Run `appman --help` or `appman <command> --help` for detailed usage.
 
 ### Upgrade
 
-| Flag | Alias | Description |
-|------|-------|-------------|
-| `--with-au` | `--with-appimageupdate` | Use AppImageUpdate for delta updates |
+Updates **all** installed AppImages (non-interactive). No app name argument.
+
+```bash
+appman upgrade
+```
 
 ### Remove
 
@@ -373,7 +407,40 @@ Run `appman --help` or `appman <command> --help` for detailed usage.
 |------|-------------|
 | `--install` | Install systemd user service |
 
+## Versioning
+
+Appman follows **[Semantic Versioning](https://semver.org/)** (`MAJOR.MINOR.PATCH`) for tagged releases, as documented in [CHANGELOG.md](./CHANGELOG.md).
+
+| Source of version | How it is determined |
+|-------------------|----------------------|
+| **Git tags** | Preferred. `git describe --tags` (e.g. `v0.3.1`) |
+| **Build script** | `./build.sh -v <version>` embeds the string via `-ldflags` into `BuildVersion` |
+| **Dev builds** | If no tag is present: short commit hash, or `(local dev build)` |
+| **Build metadata** | `BuildTime` (UTC) and optional `BuildSource` (e.g. `github`) are also embedded at compile time |
+
+Check the running binary:
+
+```bash
+appman version
+# or
+appman --version
+```
+
+Example output shape:
+
+```text
+appman Build:v0.3.1 2026-09-27T12:00:00Z
+```
+
+**Release channels (when published):**
+
+- **Tagged releases** (`vX.Y.Z`) — stable snapshots matching the changelog
+- **`continuous`** — optional rolling builds from the main branch (not a semver tag; use only if you accept breakage)
+
+> **Note:** AppImage *packages* managed by appman use whatever version tags the upstream project publishes (catalog / GitHub Releases). That is independent of appman’s own version.
+
 ## Advanced Usage Examples
+
 
 ### CI/CD Integration
 
@@ -620,19 +687,32 @@ Thanks to all contributors! 🙏
   <img src="https://contrib.rocks/image?repo=nikolya/appman" />
 </a>
 
-## License
+## License & attribution
 
-MIT License
+Appman is distributed under the **MIT License**. See [`LICENSE`](./LICENSE).
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+### Upstream
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+This project is a **fork** of [Zap](https://github.com/srevinsaju/zap) (© 2020–2023 Srevin Saju).  
+MIT allows use, modification, redistribution, and private or commercial use, provided the original copyright notice and license text are preserved — which they are.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+### Practical notes
+
+| Topic | Status |
+|-------|--------|
+| Forking & renaming | Allowed under MIT |
+| Keeping upstream copyright | Required — present in `LICENSE` |
+| Adding fork contributors’ copyright | Allowed and recommended |
+| Trademark on the name “Zap” | Unlikely to block a clearly distinct name (“Appman”); do not present Appman as the official Zap project |
+| Patents / copyleft | MIT is permissive; no copyleft obligations toward Zap users |
+| Self-update of appman | Temporarily disabled; distribute builds via Releases or source |
+
+When redistributing Appman (binaries or source), include the `LICENSE` file (or equivalent notice) with the package.
 
 ---
 
 **Links:**
+- [Zap (upstream)](https://github.com/srevinsaju/zap)
 - [Changelog](./CHANGELOG.md)
 - [Contributing](./CONTRIBUTING.md)
 - [Issues](https://github.com/nikolya/appman/issues)

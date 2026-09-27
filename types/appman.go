@@ -13,7 +13,7 @@ import (
 type AppmanDlAsset struct {
 	Name     string `json:"name"`
 	Download string `json:"download"`
-	Size     string `size:"size"`
+	Size     string `json:"size"`
 }
 
 // GetBaseName returns the base filename of the asset (without directory path).
@@ -30,6 +30,7 @@ type AppmanIndex struct {
 	Maintainer string         `json:"maintainer"`
 	Summary    string         `json:"summary"`
 	Links      []AppmanSource `json:"links"`
+	Categories []string       `json:"categories"`
 }
 
 // AppmanRelease represents a single release of an AppImage in the Appman catalog.

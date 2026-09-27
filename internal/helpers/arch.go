@@ -13,10 +13,10 @@ import (
 // ARCH maps Go architecture identifiers to their common alternative names.
 // Used for filtering AppImage releases by compatible architecture.
 var ARCH = map[string][]string{
-	"amd64": {"x86_64", "amd64"},
-	"386":   {"i386", "i686"},
-	"arm":   {"arm"},
-	"arm64": {"armhf", "aarch64"},
+	"amd64": {"x86_64", "amd64", "x64"},
+	"386":   {"i386", "i686", "x86"},
+	"arm":   {"armhf", "armv7", "arm"},
+	"arm64": {"aarch64", "arm64"},
 }
 
 // HasArch checks if a filename contains an architecture identifier matching the current GOARCH.

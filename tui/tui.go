@@ -14,7 +14,11 @@
 //   - AppHelpTemplate: Returns a custom help template for urfave/cli
 package tui
 
-import "github.com/fatih/color"
+import (
+	"strings"
+
+	"github.com/fatih/color"
+)
 
 var (
 	// Yellow returns a function that colorizes text in yellow.
@@ -26,3 +30,41 @@ var (
 	// Red returns a function that colorizes text in red.
 	Red = color.New(color.FgRed).SprintFunc()
 )
+
+// PadLeft / PadRight pad s to visible width (ANSI color codes ignored).
+func PadRight(s string, width int) string {
+	n := VisibleWidth(s)
+	if n >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-n)
+}
+
+func PadLeft(s string, width int) string {
+	n := VisibleWidth(s)
+	if n >= width {
+		return s
+	}
+	return strings.Repeat(" ", width-n) + s
+}
+
+// VisibleWidth returns the number of printable runes in s, excluding ANSI escapes.
+func VisibleWidth(s string) int {
+	n := 0
+	inEsc := false
+	for _, r := range s {
+		if inEsc {
+			// CSI sequences end with a letter (0x40–0x7E)
+			if r >= 0x40 && r <= 0x7E {
+				inEsc = false
+			}
+			continue
+		}
+		if r == 0x1b {
+			inEsc = true
+			continue
+		}
+		n++
+	}
+	return n
+}
