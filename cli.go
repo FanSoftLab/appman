@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/AlecAivazis/survey/v2"
 
@@ -56,9 +57,21 @@ func installAppImageCliContextWrapper(context *cli.Context) error {
 
 func updateAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
+
+	// If no app name provided, update all installed apps (like upgrade)
 	if appName == "" {
-		fmt.Printf("%s missing", tui.Green("appname"))
-		return nil
+		appmanConfigPath, err := config.GetPath()
+		if err != nil {
+			return fmt.Errorf("get config path: %w", err)
+		}
+
+		appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
+		if err != nil {
+			return fmt.Errorf("load config: %w", err)
+		}
+
+		_, err = appimage.Upgrade(context.Context, *appmanConfig, context.Bool("silent"))
+		return err
 	}
 
 	updateAppImageOptionsInstance, err := updateAppImageOptionsFromCLIContext(context)
@@ -109,11 +122,6 @@ func removeAppImageCliContextWrapper(context *cli.Context) error {
 }
 
 func listAppImageCliContextWrapper(context *cli.Context) error {
-	formatter := "- %s\n"
-	if context.Bool("no-color") {
-		formatter = "%s\n"
-	}
-
 	appmanConfigPath, err := config.GetPath()
 	if err != nil {
 		return fmt.Errorf("get config path: %w", err)
@@ -124,24 +132,51 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	apps, err := appimage.List(*appmanConfig, context.Bool("index"))
+	apps, err := appimage.List(*appmanConfig)
 	if err != nil {
 		return fmt.Errorf("list appimages: %w", err)
 	}
 
-	for appIdx := range apps {
-		if context.Bool("no-color") {
-			fmt.Printf(formatter, apps[appIdx])
-			continue
-		}
-
-		fmt.Printf(formatter, tui.Yellow(apps[appIdx]))
+	if len(apps) == 0 {
+		fmt.Println("No AppImages installed")
+		return nil
 	}
 
-	return err
+	// Print header
+	if context.Bool("no-color") {
+		fmt.Printf("%-30s %-15s %s\n", "NAME", "VERSION", "UPDATED")
+		fmt.Println(strings.Repeat("-", 80))
+	} else {
+		fmt.Printf("%-30s %-15s %s\n", tui.Blue("NAME"), tui.Blue("VERSION"), tui.Blue("UPDATED"))
+		fmt.Println(tui.Blue(strings.Repeat("-", 80)))
+	}
+
+	for _, app := range apps {
+		version := app.Version
+		if version == "" {
+			version = "unknown"
+		}
+		updatedAt := app.UpdatedAt
+		if updatedAt == "" {
+			updatedAt = "unknown"
+		} else {
+			// Try to format the date nicely
+			if t, err := time.Parse(time.RFC3339, updatedAt); err == nil {
+				updatedAt = t.Format("2006-01-02")
+			}
+		}
+
+		if context.Bool("no-color") {
+			fmt.Printf("%-30s %-15s %s\n", app.Executable, version, updatedAt)
+		} else {
+			fmt.Printf("%-30s %-15s %s\n", tui.Yellow(app.Executable), tui.Green(version), updatedAt)
+		}
+	}
+
+	return nil
 }
 
-func searchAppImagesCliContextWrapper(_ *cli.Context) error {
+func searchAppImagesCliContextWrapper(context *cli.Context) error {
 	appmanConfigPath, err := config.GetPath()
 	if err != nil {
 		return fmt.Errorf("get config path: %w", err)
@@ -153,7 +188,8 @@ func searchAppImagesCliContextWrapper(_ *cli.Context) error {
 	}
 
 	mirror := appmanConfig.MirrorRoot
-	err = search.WithCli(mirror)
+	name := context.String("name")
+	err = search.WithCliAndName(mirror, name)
 
 	return err
 }
@@ -177,17 +213,118 @@ func upgradeAppImageCliContextWrapper(c *cli.Context) error {
 	return nil
 }
 
-func configCliContextWrapper(_ *cli.Context) error {
+func configCliContextWrapper(context *cli.Context) error {
 	appmanConfigPath, err := config.GetPath()
 	if err != nil {
 		return fmt.Errorf("get config path: %w", err)
 	}
 
-	_, err = config.NewAppmanConfigInteractive(appmanConfigPath)
-	if err != nil {
-		return fmt.Errorf("interactive config: %w", err)
+	// If no flags provided, show current config
+	if !context.Bool("show") && context.String("set") == "" && !context.Bool("reset") {
+		return showConfig(appmanConfigPath)
 	}
 
+	if context.Bool("show") {
+		return showConfig(appmanConfigPath)
+	}
+
+	if context.String("set") != "" {
+		return setConfigValue(appmanConfigPath, context.String("set"))
+	}
+
+	if context.Bool("reset") {
+		return resetConfig(appmanConfigPath)
+	}
+
+	return nil
+}
+
+func showConfig(configPath string) error {
+	cfg, err := config.NewAppmanConfig(configPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	fmt.Println("Appman Configuration")
+	fmt.Println(strings.Repeat("=", 50))
+	fmt.Printf("%-25s %s\n", "Config file:", configPath)
+	fmt.Printf("%-25s %s\n", "Version:", fmt.Sprintf("%d", cfg.Version))
+	fmt.Printf("%-25s %s\n", "Mirror:", cfg.Mirror)
+	fmt.Printf("%-25s %s\n", "MirrorRoot:", cfg.MirrorRoot)
+	fmt.Printf("%-25s %s\n", "LocalStore:", cfg.LocalStore)
+	fmt.Printf("%-25s %s\n", "IconStore:", cfg.IconStore)
+	fmt.Printf("%-25s %s\n", "IndexStore:", cfg.IndexStore)
+	fmt.Printf("%-25s %s\n", "ApplicationStore:", cfg.ApplicationStore)
+	fmt.Printf("%-25s %v\n", "CustomIconTheme:", cfg.CustomIconTheme)
+	fmt.Printf("%-25s %s\n", "Integrate:", cfg.Integrate)
+	fmt.Printf("%-25s %q\n", "AppImageSuffix:", cfg.AppImageSuffix)
+
+	return nil
+}
+
+func setConfigValue(configPath, keyValue string) error {
+	parts := strings.SplitN(keyValue, "=", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid format, use key=value")
+	}
+	key := strings.ToLower(strings.TrimSpace(parts[0]))
+	value := strings.TrimSpace(parts[1])
+
+	cfg, err := config.NewAppmanConfig(configPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	// Update the specific field
+	switch key {
+	case "mirror":
+		cfg.Mirror = value
+	case "mirrorroot":
+		cfg.MirrorRoot = value
+	case "localstore":
+		cfg.LocalStore = value
+	case "iconstore":
+		cfg.IconStore = value
+	case "indexstore":
+		cfg.IndexStore = value
+	case "applicationstore":
+		cfg.ApplicationStore = value
+	case "customicontheme":
+		cfg.CustomIconTheme = value == "true" || value == "1" || value == "yes"
+	case "integrate":
+		// Validate integrate value
+		validIntegrate := map[string]bool{"yes": true, "no": true, "ask": true}
+		if !validIntegrate[value] {
+			return fmt.Errorf("invalid integrate value: %q (must be: yes, no, or ask)", value)
+		}
+		cfg.Integrate = value
+	case "appimagesuffix":
+		cfg.AppImageSuffix = value
+	default:
+		validKeys := []string{"mirror", "mirrorroot", "localstore", "iconstore", "indexstore", "applicationstore", "customicontheme", "integrate", "appimagesuffix"}
+		return fmt.Errorf("unknown config key: %q\nvalid keys: %s", key, strings.Join(validKeys, ", "))
+	}
+
+	// Write updated config
+	if err := cfg.Write(configPath); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+
+	fmt.Printf("✓ Updated %s = %s\n", key, value)
+	return nil
+}
+
+func resetConfig(configPath string) error {
+	cfg := &config.Store{}
+	if err := cfg.PopulateDefaults(); err != nil {
+		return fmt.Errorf("populate defaults: %w", err)
+	}
+
+	if err := cfg.Write(configPath); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+
+	fmt.Println("Configuration reset to defaults")
 	return nil
 }
 
@@ -279,7 +416,7 @@ func confirmDownload() bool {
 	confirmDownloadPrompt := &survey.Confirm{
 		Message: "Proceed?",
 	}
-	_ = survey.AskOne(confirmDownloadPrompt, &confirmDownload)
+	_ = helpers.AskOne(confirmDownloadPrompt, &confirmDownload)
 
 	return confirmDownload
 }

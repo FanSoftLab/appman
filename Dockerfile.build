@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1.4
+ARG APP_NAME=appman
+
+FROM golang:1.23-bookworm AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG APP_NAME
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+ENV GOCACHE=/tmp/go-cache
+ENV GOMODCACHE=/tmp/go-modcache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git gcc musl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy source code (excludes files in .dockerignore)
+COPY . .
+
+# Download deps, tidy, and build in one step to preserve go.mod changes
+RUN mkdir -p "$GOCACHE" "$GOMODCACHE" && \
+    go mod download && \
+    go mod tidy && \
+    GOOS_VAL="${TARGETOS:-linux}" && \
+    GOARCH_VAL="${TARGETARCH:-amd64}" && \
+    CC_VAL="gcc" && \
+    if [ "$GOARCH_VAL" = "arm64" ] && [ "$(uname -m)" != "aarch64" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+        gcc-aarch64-linux-gnu libc6-dev-arm64-cross && \
+        CC_VAL="aarch64-linux-gnu-gcc"; \
+    fi && \
+    EXT="" && \
+    if [ "$GOOS_VAL" = "windows" ]; then EXT=".exe"; fi && \
+    CGO_ENABLED=1 GOOS=$GOOS_VAL GOARCH=$GOARCH_VAL CC=$CC_VAL \
+    go build  -ldflags="-s -w -X main.BuildVersion=${VERSION} -X main.BuildTime=${BUILD_TIME} -X main.BuildSource=${COMMIT}" \
+    -o "/app/${APP_NAME}${EXT}" .

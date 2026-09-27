@@ -1,0 +1,56 @@
+# Git
+.git
+.gitignore
+
+# GitHub
+.github
+
+# Kilo/agent worktrees
+.kilo
+
+# IDE
+.idea
+.vscode
+
+# Build output
+dist
+.buildout
+
+# Build scripts
+Dockerfile.build
+build.sh
+
+# Test files
+*_test.go
+scripts/test.sh
+
+# CI
+.gitlab-ci.yml
+
+# Documentation
+CHANGELOG.md
+CONTRIBUTING.md
+README.md
+LICENSE
+ERROR_HANDLING_AUDIT.md
+llms.txt
+
+# Install script
+install.sh
+
+# Assets (if not needed at build time)
+assets/
+
+# Desktop files
+desktop/
+desktop.go
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.swp
+*~
+
+dist/*

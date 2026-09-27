@@ -110,12 +110,12 @@ func ExampleRemove() {
 //
 //	func main() {
 //	    cfg, _ := config.NewAppmanDefaultConfig()
-//	    apps, err := List(*cfg, false)
+//	    apps, err := List(*cfg)
 //	    if err != nil {
 //	        log.Fatal(err)
 //	    }
 //	    for _, app := range apps {
-//	        fmt.Println(app)
+//	        fmt.Println(app.Executable)
 //	    }
 //	}
 func ExampleList() {

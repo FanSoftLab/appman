@@ -47,6 +47,22 @@ func splitByWidth(str string, size int) []string {
 // Returns an error if the index cannot be fetched or parsed, or if the fuzzy finder fails.
 // Returns nil on successful selection (the result is printed to stdout).
 func WithCli(mirror string) error {
+	return WithCliAndName(mirror, "")
+}
+
+// WithCliAndName launches an interactive fuzzy search for AppImages in the Appman catalog.
+// If name is provided, it searches for the app by name directly without the fuzzy finder.
+// It fetches the index from the provided mirror URL, presents a fuzzy finder
+// with preview window showing app details (name, maintainer, summary, links),
+// and prints the selected app's information with the installation command.
+//
+// Parameters:
+//   - mirror: The base URL of the Appman catalog mirror (e.g., "https://g.srev.in/get-appimage").
+//   - name: Optional app name to search for directly.
+//
+// Returns an error if the index cannot be fetched or parsed, or if the fuzzy finder fails.
+// Returns nil on successful selection (the result is printed to stdout).
+func WithCliAndName(mirror, name string) error {
 	targetURL := fmt.Sprintf("%s/%s", mirror, "index.min.json")
 	logger.Debugf("Fetching %s", targetURL)
 
@@ -82,6 +98,11 @@ func WithCli(mirror string) error {
 	err = json.Unmarshal(body, &apps)
 	if err != nil {
 		return fmt.Errorf("unmarshal response: %w", err)
+	}
+
+	// If name is provided, search directly without fuzzy finder
+	if name != "" {
+		return searchByName(apps, name)
 	}
 
 	idx, err := fuzzyfinder.Find(
@@ -121,4 +142,21 @@ func WithCli(mirror string) error {
 		tui.Green("appman install "+strings.ToLower(userSelectedApp.Name)))
 
 	return nil
+}
+
+// searchByName searches for an app by name (case-insensitive) and prints its details.
+// Returns an error if no app is found with the given name.
+func searchByName(apps []types.AppmanIndex, name string) error {
+	nameLower := strings.ToLower(name)
+	for _, app := range apps {
+		if strings.ToLower(app.Name) == nameLower {
+			fmt.Printf("%s by %s\n%s\n\nInstall it by\n%s\n",
+				tui.Green(app.Name),
+				tui.Yellow(app.Maintainer),
+				app.Summary,
+				tui.Green("appman install "+strings.ToLower(app.Name)))
+			return nil
+		}
+	}
+	return fmt.Errorf("app %q not found in index", name)
 }

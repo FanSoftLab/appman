@@ -208,14 +208,14 @@ func getBool(data []byte, key string) (bool, error) {
 //   - options: InstallOptions containing the app name and filtering preferences.
 //   - config: The appman configuration containing the Mirror URL.
 //
-// Returns the selected AppmanDlAsset (with name, download URL, and size), or an error
-// if no releases are found, the user cancels, or any step fails.
-func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions, config config.Store) (types.AppmanDlAsset, error) {
+// Returns the selected AppmanDlAsset (with name, download URL, and size), the selected version tag,
+// the published date, or an error if no releases are found, the user cancels, or any step fails.
+func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions, config config.Store) (types.InstallResult, error) {
 	logger.Debugf("Fetching releases from api for %s", options.Name)
 
 	releases, err := GetAppmanReleases(ctx, options.Name, config)
 	if err != nil {
-		return types.AppmanDlAsset{}, err
+		return types.InstallResult{}, err
 	}
 
 	// let the user decide which version to install
@@ -226,7 +226,7 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		Options:    options,
 	})
 	if err != nil {
-		return types.AppmanDlAsset{}, err
+		return types.InstallResult{}, err
 	}
 
 	// get selected version
@@ -234,7 +234,7 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 	assets, err := releases.GetAssetsFromTag(releaseUserResponse)
 	if err != nil {
-		return types.AppmanDlAsset{}, err
+		return types.InstallResult{}, err
 	}
 
 	logger.Debugf("Running on GOARCH: %s", runtime.GOARCH)
@@ -258,16 +258,29 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		Options:    options,
 	})
 	if err != nil {
-		return types.AppmanDlAsset{}, err
+		return types.InstallResult{}, err
 	}
 
 	// get the asset from the map, based on the filename
 	asset, err := helpers.GetAssetFromName(filteredAssets, assetsUserResponse)
 	if err != nil {
-		return types.AppmanDlAsset{}, err
+		return types.InstallResult{}, err
+	}
+
+	// Find the published date for the selected release
+	var publishedAt string
+	for i := range releases.Releases {
+		if releases.Releases[i].Tag == releaseUserResponse {
+			publishedAt = releases.Releases[i].PublishedAt
+			break
+		}
 	}
 
 	logger.Debug(asset)
 
-	return asset, nil
+	return types.InstallResult{
+		Asset:     asset,
+		Version:   releaseUserResponse,
+		UpdatedAt: publishedAt,
+	}, nil
 }

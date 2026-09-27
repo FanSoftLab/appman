@@ -10,9 +10,9 @@ func ExampleNewAppmanDefaultConfig() {
 	cfg := NewAppmanDefaultConfig()
 	_ = cfg // Use cfg for configuration
 	// Output:
-	// cfg.LocalStore: /home/user/.local/share/appman/v2
-	// cfg.IconStore: /home/user/.local/share/appman/v2/icons
-	// cfg.IndexStore: /home/user/.local/share/appman/v2/index
+	// cfg.LocalStore: /home/user/.local/applications
+	// cfg.IconStore: /home/user/.local/applications/icons
+	// cfg.IndexStore: /home/user/.local/applications/index
 	// cfg.Mirror: https://g.srev.in/get-appimage/%s/core.json
 }
 

@@ -31,6 +31,13 @@ type InstallOptions struct {
 	SelectFirst            bool
 }
 
+// InstallResult holds the result of an AppImage installation including the asset and version metadata.
+type InstallResult struct {
+	Asset      AppmanDlAsset
+	Version    string
+	UpdatedAt  string
+}
+
 // ToRemoveOptions converts InstallOptions to RemoveOptions.
 func (options InstallOptions) ToRemoveOptions() RemoveOptions {
 	return RemoveOptions{Executable: options.Executable}

@@ -3,10 +3,11 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
+	"appman/exceptions"
+	"appman/logging"
 	"appman/tui"
 	"appman/types"
 	"github.com/urfave/cli/v2"
@@ -29,7 +30,7 @@ func installAppImageOptionsFromCLIContext(context *cli.Context) (types.InstallOp
 	}
 
 	if context.String("executable") == "" {
-		logger.Debugf("Fallback executable name to appName, %s", context.Args().First())
+		logging.Logger.Debugf("Fallback executable name to appName, %s", context.Args().First())
 
 		executable = appName
 	}
@@ -52,14 +53,14 @@ func installAppImageOptionsFromCLIContext(context *cli.Context) (types.InstallOp
 		Silent:                 context.Bool("silent"),
 		SelectFirst:            context.Bool("select-first"),
 	}
-	logger.Debug(app)
+	logging.Logger.Debug(app)
 
 	return app, nil
 }
 
 func updateAppImageOptionsFromCLIContext(context *cli.Context) (types.Options, error) {
-	executable := context.String("Executable")
-	if context.String("Executable") == "" {
+	executable := context.String("executable")
+	if context.String("executable") == "" {
 		executable = context.Args().First()
 	}
 
@@ -73,8 +74,8 @@ func updateAppImageOptionsFromCLIContext(context *cli.Context) (types.Options, e
 }
 
 func removeAppImageOptionsFromCLIContext(context *cli.Context) (types.RemoveOptions, error) {
-	executable := context.String("Executable")
-	if context.String("Executable") == "" {
+	executable := context.String("executable")
+	if context.String("executable") == "" {
 		executable = context.Args().First()
 	}
 

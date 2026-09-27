@@ -41,7 +41,7 @@ func upgrade(c chan int, s chan os.Signal, updater UpdateFunction) {
 			if len(apps) > 0 {
 				logger.Infof("Apps have been updated, %s", apps)
 
-				err := beeep.Notify("Appman ⚡️",
+				err := beeep.Notify("Appman",
 					"Updated "+strings.Join(apps, ", "), "")
 				if err != nil {
 					logger.Warnf("notification failed: %v", err)

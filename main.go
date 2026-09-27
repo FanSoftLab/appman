@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"appman/exceptions"
 	"appman/logging"
@@ -11,9 +12,6 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-var logger = logging.GetLogger()
-
-// https://polyverse.com/blog/how-to-embed-versioning-information-in-go-applications-f76e2579b572/
 var (
 	BuildVersion = "(local dev build)"
 	BuildTime    string
@@ -32,30 +30,59 @@ func main() {
 
 	err := app.Run(os.Args)
 	if err != nil {
+		logger := logging.GetLogger()
+		
 		if errors.Is(err, exceptions.ErrInterrupt) {
 			fmt.Println("Aborted!")
 			os.Exit(130)
 		}
 
-		logger.Fatal(err)
+		errMsg := err.Error()
+
+		// Show user-friendly message to stderr
+		if strings.Contains(errMsg, "flag provided but not defined") {
+			flagName := extractFlagName(errMsg)
+			if flagName != "" {
+				if suggestedCmd := findCommandWithFlag(app.Commands, flagName); suggestedCmd != "" {
+					fmt.Fprintf(os.Stderr, "%s  flag %q is not a global flag.\n   Did you mean to use it with the %q command?\n\n   Example:\n     appman %s --%s ...\n",
+						tui.Red("✗ Error"),
+						flagName,
+						suggestedCmd,
+						suggestedCmd,
+						flagName)
+					os.Exit(1)
+				}
+			}
+		}
+
+		// For other errors, show a clean message
+		fmt.Fprintf(os.Stderr, "%s  %s\n", tui.Red("✗ Error"), errMsg)
+		
+		// Log to file (not stdout/stderr)
+		logger.Errorf("Command failed: %v", err)
+		os.Exit(1)
 	}
 }
 
 func buildApp() *cli.App {
 	app := &cli.App{
-		Name:    "Appman",
-		Usage:   "⚡️ A command line interface to install AppImages",
-		Version: getVersion(),
-		Authors: []*cli.Author{
-			{
-				Name:  "Nikolay Yatskov",
-				Email: "appman@nikolya.com",
-			},
-			{
-				Name: "Other open source contributors",
+		Name:      "Appman",
+		Usage:     "A command line interface to install AppImages",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:    "version",
+				Aliases: []string{"v"},
+				Usage:   "Show version information",
+				Action: func(*cli.Context, bool) error {
+					fmt.Printf("appman %s\n", getVersion())
+					if BuildSource != "" {
+						fmt.Printf("source: %s\n", BuildSource)
+					}
+					os.Exit(0)
+					return nil
+				},
 			},
 		},
-		Copyright: "MIT License 2020-2026",
 	}
 	app.EnableBashCompletion = true
 	cli.AppHelpTemplate = tui.AppHelpTemplate()
@@ -64,8 +91,44 @@ func buildApp() *cli.App {
 	return app
 }
 
+func extractFlagName(errMsg string) string {
+	// Error format: "flag provided but not defined: -github"
+	// or "flag provided but not defined: --github"
+	parts := strings.Split(errMsg, ":")
+	if len(parts) < 2 {
+		return ""
+	}
+	flag := strings.TrimSpace(parts[len(parts)-1])
+	flag = strings.TrimPrefix(flag, "-")
+	flag = strings.TrimPrefix(flag, "-")
+	if flag == "" {
+		return ""
+	}
+	return flag
+}
+
+func findCommandWithFlag(commands []*cli.Command, flagName string) string {
+	for _, cmd := range commands {
+		for _, f := range cmd.Flags {
+			for _, name := range f.Names() {
+				if name == flagName {
+					return cmd.Name
+				}
+			}
+		}
+		// Check subcommands recursively
+		if len(cmd.Subcommands) > 0 {
+			if found := findCommandWithFlag(cmd.Subcommands, flagName); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
+}
+
 func buildCommands() []*cli.Command {
 	return []*cli.Command{
+		buildVersionCommand(),
 		buildInstallCommand(),
 		buildUpdateCommand(),
 		buildSelfUpdateCommand(),
@@ -73,8 +136,24 @@ func buildCommands() []*cli.Command {
 		buildUpgradeCommand(),
 		buildRemoveCommand(),
 		buildListCommand(),
+		buildConfigCommand(),
 		buildInitCommand(),
 		buildDaemonCommand(),
+	}
+}
+
+func buildVersionCommand() *cli.Command {
+	return &cli.Command{
+		Name:    "version",
+		Aliases: []string{"v"},
+		Usage:   "Show version information",
+		Action: func(*cli.Context) error {
+			fmt.Printf("appman %s\n", getVersion())
+			if BuildSource != "" {
+				fmt.Printf("source: %s\n", BuildSource)
+			}
+			return nil
+		},
 	}
 }
 
@@ -102,6 +181,11 @@ func buildUpdateCommand() *cli.Command {
 		Usage:   "Update, downgrade or change a version of an AppImage",
 		Action:  updateAppImageCliContextWrapper,
 		Aliases: []string{"u", "downgrade", "switch"},
+		Description: `Update a specific AppImage or all installed AppImages.
+
+If an app name is provided as an argument, only that AppImage is updated.
+If no app name is provided, ALL installed AppImages are checked for updates
+(same as the 'upgrade' command).`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Name of the executable which would be used as the unique identifier of the appimage on your system"},
 			&cli.BoolFlag{Name: "select-first", Usage: "Disable all prompts, and select the first item from the prompt if there are more than one choice."},
@@ -127,6 +211,9 @@ func buildSearchCommand() *cli.Command {
 		Name:   "search",
 		Usage:  "Search the appman index",
 		Action: searchAppImagesCliContextWrapper,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "name", Aliases: []string{"n"}, Usage: "Search for an app by name directly (skips fuzzy finder)"},
+		},
 	}
 }
 
@@ -153,7 +240,59 @@ func buildListCommand() *cli.Command {
 		Action: listAppImageCliContextWrapper,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "no-color", Usage: "Do not show AppImage executable names in color"},
-			&cli.BoolFlag{Name: "index"},
+		},
+	}
+}
+
+func buildConfigCommand() *cli.Command {
+	return &cli.Command{
+		Name:    "config",
+		Usage:   "Show or update appman configuration",
+		Action:  configCliContextWrapper,
+		Aliases: []string{"cfg"},
+		Description: `Manage appman configuration settings.
+
+CONFIGURATION KEYS:
+   mirror            Mirror URL for AppImage catalog (with %s placeholder)
+   mirrorroot        Base mirror URL for AppImage catalog
+   localstore        Directory to store downloaded AppImages
+   iconstore         Directory to store extracted icons
+   indexstore        Directory to store AppImage index files
+   applicationstore  Directory for .desktop files
+   customicontheme   Use custom icon themes (true/false)
+   integrate         Default integration behavior (yes/no/ask)
+   appimagesuffix    Suffix appended to AppImage names in menus
+
+INTEGRATE VALUES:
+   yes   - Always integrate AppImages (create desktop entries, symlinks)
+   no    - Never integrate AppImages
+   ask   - Prompt for each AppImage (default)
+
+EXAMPLES:
+   # Show current configuration
+   appman config
+   appman config --show
+
+   # Set a configuration value
+   appman config --set localstore=/opt/appimages
+   appman config --set integrate=yes
+   appman config --set customicontheme=true
+   appman config --set appimagesuffix=""
+
+   # Reset configuration to defaults
+   appman config --reset
+
+CONFIG FILE LOCATION:
+   ~/.config/appman/config.ini
+
+NOTES:
+   - Changes take effect immediately
+   - Path values support tilde (~) expansion
+   - Run 'appman init' for interactive first-time setup`,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "show", Usage: "Show current configuration (default if no flags)", Aliases: []string{"s"}},
+			&cli.StringFlag{Name: "set", Usage: "Set a config value (format: key=value)", Aliases: []string{"S"}},
+			&cli.BoolFlag{Name: "reset", Usage: "Reset configuration to defaults", Aliases: []string{"r"}},
 		},
 	}
 }
@@ -161,7 +300,7 @@ func buildListCommand() *cli.Command {
 func buildInitCommand() *cli.Command {
 	return &cli.Command{
 		Name:   "init",
-		Usage:  "Configure appman interactively",
+		Usage:  "Configure appman interactively (first-time setup)",
 		Action: configCliContextWrapper,
 	}
 }

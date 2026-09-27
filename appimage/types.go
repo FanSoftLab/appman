@@ -46,14 +46,26 @@ type Source struct {
 	Meta       SourceMetadata `json:"meta,omitempty"`
 }
 
+// UpdateEntry represents a single version update in the app's history.
+type UpdateEntry struct {
+	Version   string `json:"version"`
+	UpdatedAt string `json:"updated_at"`
+	Size      string `json:"size,omitempty"`
+}
+
 // AppImage represents an installed AppImage with its metadata and system integration paths.
 type AppImage struct {
-	Filepath        string `json:"filepath"`
-	Executable      string `json:"executable"`
-	IconPath        string `json:"icon_path,omitempty"`
-	IconPathHicolor string `json:"icon_path_hicolor,omitempty"`
-	DesktopFile     string `json:"desktop_file,omitempty"`
-	Source          Source `json:"source"`
+	Filepath        string        `json:"filepath"`
+	Executable      string        `json:"executable"`
+	Version         string        `json:"version,omitempty"`
+	UpdatedAt       string        `json:"updated_at,omitempty"`
+	InstalledAt     string        `json:"installed_at,omitempty"`
+	Size            string        `json:"size,omitempty"`
+	UpdateHistory   []UpdateEntry `json:"update_history,omitempty"`
+	IconPath        string        `json:"icon_path,omitempty"`
+	IconPathHicolor string        `json:"icon_path_hicolor,omitempty"`
+	DesktopFile     string        `json:"desktop_file,omitempty"`
+	Source          Source        `json:"source"`
 }
 
 // ExtractThumbnail extracts the thumbnail from the AppImage's .DirIcon file
@@ -352,7 +364,7 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 			Help:    "This will create shortcuts, icons and desktop files for this appimage",
 		}
 
-		err = survey.AskOne(integrateEnabledPrompt, &integrateEnabled)
+		err = helpers.AskOne(integrateEnabledPrompt, &integrateEnabled)
 		if err != nil {
 			logger.Warnf("Failed to ask prompt, %s", err)
 			return fmt.Errorf("ask prompt: %w", err)
@@ -367,8 +379,6 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	appImageIcon := desktopEntry.Key("Icon").String()
 	desktopEntry.Key("X-Appman-Id").SetValue(appimage.Executable)
 
-	// This does patch https://appman/issues/92
-	// but, we use appman's saved icon for custom icon theme
 	if cfg.CustomIconTheme {
 		desktopEntry.Key("Icon").SetValue(appImageIcon)
 	} else {
@@ -379,7 +389,8 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	// Name = appimagetool (AppImage)
 	// as an identifier
 	name := desktopEntry.Key("Name").String()
-	desktopEntry.Key("Name").SetValue(name + " (AppImage)")
+	suffix := cfg.AppImageSuffix
+	desktopEntry.Key("Name").SetValue(name + suffix)
 
 	// add Exec
 	binDir := path.Join(xdg.Home, ".local", "bin")
