@@ -253,11 +253,11 @@ Update strategy:
    3. Version compare uses semver when possible, otherwise release dates
 
 EXAMPLES:
-   appman update firefox
-   appman update firefox --silent
-   appman update firefox --force
-   appman update firefox --pre
-   appman update firefox --no-au`,
+   appman update <appname>
+   appman update <appname> --silent
+   appman update <appname> --force
+   appman update <appname> --pre
+   appman update <appname> --no-au`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Executable name used as the unique identifier"},
 			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release/asset when multiple exist"},

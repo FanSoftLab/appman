@@ -53,7 +53,7 @@ go install github.com/nikolya/appman@latest
 
 ```bash
 # Install from Appman catalog
-appman install firefox
+appman install <appname>
 
 # Install from GitHub releases
 appman install --github --from vscodium/vscodium
@@ -65,13 +65,13 @@ appman install --from https://example.com/app.AppImage myapp
 appman install myapp ~/Downloads/MyApp.AppImage
 
 # Update single app
-appman update firefox
+appman update <appname>
 
 # Update all apps
 appman upgrade
 
 # Remove app
-appman remove firefox
+appman remove <appname>
 
 # Search catalog
 appman search

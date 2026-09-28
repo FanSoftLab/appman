@@ -2,13 +2,18 @@
 package engine
 
 import (
+	"math"
+	"sort"
 	"strings"
 )
 
 // Scorer computes relevance scores for search results.
 type Scorer struct {
-	weights ScoringWeights
-	index   *SearchIndex
+	weights     ScoringWeights
+	index       *SearchIndex
+	useBM25     bool
+	k1          float64
+	b           float64
 }
 
 // NewScorer creates a new scorer with the given weights and index.
@@ -16,7 +21,13 @@ func NewScorer(weights ScoringWeights, index *SearchIndex) *Scorer {
 	if weights.FieldWeights == nil {
 		weights = DefaultScoringWeights()
 	}
-	return &Scorer{weights: weights, index: index}
+	return &Scorer{
+		weights: weights,
+		index:   index,
+		useBM25: true,
+		k1:      1.2,
+		b:       0.75,
+	}
 }
 
 // Score computes the relevance score for a single entry.
@@ -31,15 +42,11 @@ func (s *Scorer) ScoreBatch(indices []int, query string) []ScoredResult {
 	for _, idx := range indices {
 		results = append(results, s.Score(idx, query))
 	}
-	
-	// Sort by score descending
-	for i := 0; i < len(results)-1; i++ {
-		for j := i + 1; j < len(results); j++ {
-			if results[i].Score < results[j].Score {
-				results[i], results[j] = results[j], results[i]
-			}
-		}
-	}
+
+	// Sort by score descending using Go's efficient sort (O(n log n))
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
 	return results
 }
 
@@ -49,38 +56,38 @@ func (s *Scorer) scoreEntry(entryIdx int, query string) (float64, []FieldMatch) 
 	if q == "" {
 		return 0, nil
 	}
-	
+
 	var totalScore float64
 	var matches []FieldMatch
-	
+
 	// Check each field
 	fieldScores := map[string]float64{}
 	fieldMatches := map[string][]FieldMatch{}
-	
+
 	// Name field (highest weight)
-	if score, match := s.scoreField(s.index.names[entryIdx], q, "name", s.weights.FieldWeights["name"]); score > 0 {
+	if score, match := s.scoreField(entryIdx, s.index.names[entryIdx], q, "name", s.weights.FieldWeights["name"]); score > 0 {
 		fieldScores["name"] = score
 		fieldMatches["name"] = append(fieldMatches["name"], match...)
 	}
-	
+
 	// ID field
-	if score, match := s.scoreField(s.index.ids[entryIdx], q, "id", s.weights.FieldWeights["id"]); score > 0 {
+	if score, match := s.scoreField(entryIdx, s.index.ids[entryIdx], q, "id", s.weights.FieldWeights["id"]); score > 0 {
 		fieldScores["id"] = score
 		fieldMatches["id"] = append(fieldMatches["id"], match...)
 	}
-	
+
 	// Summary field
-	if score, match := s.scoreField(s.index.summaries[entryIdx], q, "summary", s.weights.FieldWeights["summary"]); score > 0 {
+	if score, match := s.scoreField(entryIdx, s.index.summaries[entryIdx], q, "summary", s.weights.FieldWeights["summary"]); score > 0 {
 		fieldScores["summary"] = score
 		fieldMatches["summary"] = append(fieldMatches["summary"], match...)
 	}
-	
+
 	// Maintainer field
-	if score, match := s.scoreField(s.index.maintainers[entryIdx], q, "maintainer", s.weights.FieldWeights["maintainer"]); score > 0 {
+	if score, match := s.scoreField(entryIdx, s.index.maintainers[entryIdx], q, "maintainer", s.weights.FieldWeights["maintainer"]); score > 0 {
 		fieldScores["maintainer"] = score
 		fieldMatches["maintainer"] = append(fieldMatches["maintainer"], match...)
 	}
-	
+
 	// Categories field (special handling - exact category match)
 	for _, cat := range s.index.categories[entryIdx] {
 		catLower := strings.ToLower(cat)
@@ -98,7 +105,7 @@ func (s *Scorer) scoreEntry(entryIdx int, query string) (float64, []FieldMatch) 
 			fieldMatches["category"] = append(fieldMatches["category"], m)
 		}
 	}
-	
+
 	// Sum up all field scores
 	for _, score := range fieldScores {
 		totalScore += score
@@ -106,38 +113,40 @@ func (s *Scorer) scoreEntry(entryIdx int, query string) (float64, []FieldMatch) 
 	for _, ms := range fieldMatches {
 		matches = append(matches, ms...)
 	}
-	
+
 	// Apply fuzzy matching if enabled and no strong match found
 	if totalScore < s.weights.ExactMatch*0.5 && s.weights.Fuzzy > 0 {
 		fuzzyScore, fuzzyMatches := s.fuzzyScore(entryIdx, q)
 		totalScore += fuzzyScore
 		matches = append(matches, fuzzyMatches...)
 	}
-	
+
 	return totalScore, matches
 }
 
-// scoreField computes match score for a single field.
-func (s *Scorer) scoreField(text, query, fieldName string, fieldWeight float64) (float64, []FieldMatch) {
+// scoreField computes match score for a single field using BM25.
+func (s *Scorer) scoreField(entryIdx int, text, query, fieldName string, fieldWeight float64) (float64, []FieldMatch) {
 	if text == "" || query == "" || fieldWeight == 0 {
 		return 0, nil
 	}
-	
+
 	var matches []FieldMatch
-	var maxScore float64
-	
-	// Exact match
+	var totalScore float64
+
+	// Exact match (highest priority)
 	if text == query {
 		score := s.weights.ExactMatch * fieldWeight
 		return score, []FieldMatch{{Field: fieldName, Score: score, MatchType: "exact"}}
 	}
-	
+
 	// Prefix match
 	if strings.HasPrefix(text, query) {
-		score := s.weights.PrefixMatch * fieldWeight
-		return score, []FieldMatch{{Field: fieldName, Score: score, MatchType: "prefix"}}
+		// Position boost for prefix: already at position 0, so max boost
+		score := s.weights.PrefixMatch * fieldWeight * 1.5
+		totalScore += score
+		matches = append(matches, FieldMatch{Field: fieldName, Score: score, MatchType: "prefix"})
 	}
-	
+
 	// Substring match
 	if idx := strings.Index(text, query); idx >= 0 {
 		// Boost if match is at word boundary
@@ -145,14 +154,163 @@ func (s *Scorer) scoreField(text, query, fieldName string, fieldWeight float64) 
 		if idx > 0 && (text[idx-1] == ' ' || text[idx-1] == '-' || text[idx-1] == '_') {
 			boost = 1.5
 		}
+		// Position boost: closer to start = higher score
+		// Linear decay: position 0 = 1.5x, middle = 1.0x, end = 0.8x
+		denom := maxInt(len(text)-len(query), 1)
+		posBoost := 1.5 - 0.7*float64(idx)/float64(denom)
+		if posBoost < 0.8 {
+			posBoost = 0.8
+		}
+		boost *= posBoost
+		
 		score := s.weights.Substring * fieldWeight * boost
+		totalScore += score
 		matches = append(matches, FieldMatch{Field: fieldName, Score: score, MatchType: "substring"})
-		if score > maxScore {
-			maxScore = score
+	}
+
+	// BM25 term-based scoring for better relevance (additive, not replacement)
+	if s.useBM25 {
+		bm25Score := s.bm25Score(entryIdx, query, fieldName, fieldWeight)
+		if bm25Score > 0 {
+			totalScore += bm25Score
+			matches = append(matches, FieldMatch{Field: fieldName, Score: bm25Score, MatchType: "bm25"})
 		}
 	}
-	
-	return maxScore, matches
+
+	// If we have exact/prefix matches, they should dominate BM25
+	// BM25 is only used as a tiebreaker or for queries with no exact/prefix/substring matches
+	hasStrongMatch := false
+	for _, m := range matches {
+		if m.MatchType == "exact" || m.MatchType == "prefix" {
+			hasStrongMatch = true
+			break
+		}
+	}
+
+	if hasStrongMatch {
+		// Reduce BM25 contribution when strong matches exist
+		for i := range matches {
+			if matches[i].MatchType == "bm25" {
+				matches[i].Score *= 0.1 // BM25 is just a tiebreaker
+				totalScore = 0
+				for _, m := range matches {
+					totalScore += m.Score
+				}
+				break
+			}
+		}
+	}
+
+	return totalScore, matches
+}
+
+// bm25Score computes BM25 score for a query term against a field.
+// BM25 = IDF * (f * (k1 + 1)) / (f + k1 * (1 - b + b * (dl / avgdl)))
+func (s *Scorer) bm25Score(entryIdx int, query, fieldName string, fieldWeight float64) float64 {
+	if s.index == nil {
+		return 0
+	}
+
+	var termFreqMap map[string]int
+	var docTermFreqs []map[string]int
+	var docLen, avgDocLen int
+
+	switch fieldName {
+	case "name":
+		termFreqMap = s.index.nameTermFreq
+		docTermFreqs = s.index.nameTermFreqs
+		docLen = len(s.index.names[entryIdx])
+		avgDocLen = s.index.avgNameLen
+	case "id":
+		termFreqMap = s.index.idTermFreq
+		docTermFreqs = s.index.idTermFreqs
+		docLen = len(s.index.ids[entryIdx])
+		avgDocLen = s.index.avgIDLen
+	case "summary":
+		termFreqMap = s.index.summaryTermFreq
+		docTermFreqs = s.index.summaryTermFreqs
+		docLen = len(s.index.summaries[entryIdx])
+		avgDocLen = s.index.avgSummaryLen
+	case "maintainer":
+		termFreqMap = s.index.maintainerTermFreq
+		docTermFreqs = s.index.maintainerTermFreqs
+		docLen = len(s.index.maintainers[entryIdx])
+		avgDocLen = 20 // rough estimate
+	case "category":
+		termFreqMap = s.index.categoryTermFreq
+		docTermFreqs = nil
+		docLen = len(s.index.categories[entryIdx])
+		avgDocLen = 2
+	default:
+		return 0
+	}
+
+	if termFreqMap == nil || avgDocLen == 0 {
+		return 0
+	}
+
+	// Tokenize query
+	queryTerms := tokenize(query)
+	if len(queryTerms) == 0 {
+		return 0
+	}
+
+	var totalScore float64
+	N := float64(s.index.entryCount)
+
+	for _, term := range queryTerms {
+		// Document frequency
+		df := float64(termFreqMap[term])
+		if df == 0 {
+			continue
+		}
+
+		// IDF: log((N - df + 0.5) / (df + 0.5))
+		idf := math.Log((N - df + 0.5) / (df + 0.5))
+
+		// Term frequency in this document (use precomputed per-doc frequencies)
+		var f float64
+		if fieldName == "category" {
+			// For categories, count matches in the entry's categories
+			count := 0
+			for _, cat := range s.index.categories[entryIdx] {
+				if strings.ToLower(cat) == term {
+					count++
+				}
+			}
+			f = float64(count)
+		} else if docTermFreqs != nil && entryIdx < len(docTermFreqs) && docTermFreqs[entryIdx] != nil {
+			f = float64(docTermFreqs[entryIdx][term])
+		} else {
+			// Fallback (should not happen with proper index)
+			fieldText := ""
+			switch fieldName {
+			case "name":
+				fieldText = s.index.names[entryIdx]
+			case "id":
+				fieldText = s.index.ids[entryIdx]
+			case "summary":
+				fieldText = s.index.summaries[entryIdx]
+			case "maintainer":
+				fieldText = s.index.maintainers[entryIdx]
+			}
+			f = float64(strings.Count(fieldText, term))
+		}
+		if f == 0 {
+			continue
+		}
+
+		// BM25 formula
+		k1 := s.k1
+		b := s.b
+		numerator := f * (k1 + 1)
+		denominator := f + k1*(1-b+b*float64(docLen)/float64(avgDocLen))
+		bm25 := idf * (numerator / denominator)
+
+		totalScore += bm25
+	}
+
+	return totalScore * fieldWeight // Scale to match existing weight ranges (no 10x multiplier)
 }
 
 // fuzzyScore computes fuzzy match score using optimized Levenshtein distance.
@@ -269,11 +427,4 @@ func BitapSearch(text, pattern string, maxDist int) int {
 	// For simplicity and correctness, fall back to Levenshtein for now
 	// A full Myers implementation would be more complex
 	return LevenshteinDistance(text, pattern)
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

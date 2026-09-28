@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"appman/appimage"
 	"appman/config"
 	"appman/exceptions"
 	"appman/search/engine"
@@ -486,13 +487,21 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 // formatPreviewPanel builds the right-hand panel for the selected list entry.
 // Catalog data only — no network. Style aligned with printAppDetails.
 func formatPreviewPanel(app types.AppmanIndex, col int) string {
+	// Check if installed
+	installedExecutables := getInstalledExecutables()
+	isInstalled := isAppInstalled(app, installedExecutables)
+
 	if col < 18 {
 		col = 18
 	}
 	var b strings.Builder
 
 	// Title
-	b.WriteString(app.Name)
+	nameDisplay := app.Name
+	if isInstalled {
+		nameDisplay += " ✓"
+	}
+	b.WriteString(nameDisplay)
 	b.WriteString("\n")
 	rule := col
 	if rule > 40 {
@@ -512,6 +521,10 @@ func formatPreviewPanel(app types.AppmanIndex, col int) string {
 			maxV = 8
 		}
 		b.WriteString(fmt.Sprintf("%-11s %s\n", k, trunc(v, maxV)))
+	}
+
+	if isInstalled {
+		row("Status", "installed")
 	}
 
 	if app.Maintainer != "" {
@@ -550,7 +563,11 @@ func formatPreviewPanel(app types.AppmanIndex, col int) string {
 	}
 
 	b.WriteString("\n")
-	b.WriteString("Enter · full details")
+	if isInstalled {
+		b.WriteString("Enter · details (update available)")
+	} else {
+		b.WriteString("Enter · full details (install)")
+	}
 	return b.String()
 }
 
@@ -717,6 +734,30 @@ func installToken(app types.AppmanIndex) string {
 	return strings.ToLower(name)
 }
 
+// getInstalledExecutables returns a set of installed app executable names (lowercase).
+func getInstalledExecutables() map[string]struct{} {
+	cfg, err := config.NewAppmanDefaultConfig()
+	if err != nil {
+		return make(map[string]struct{})
+	}
+	installedApps, err := appimage.List(*cfg)
+	if err != nil {
+		return make(map[string]struct{})
+	}
+	executables := make(map[string]struct{}, len(installedApps))
+	for _, app := range installedApps {
+		executables[strings.ToLower(app.Executable)] = struct{}{}
+	}
+	return executables
+}
+
+// isAppInstalled checks if an app from the catalog is already installed.
+func isAppInstalled(app types.AppmanIndex, installedExecutables map[string]struct{}) bool {
+	token := installToken(app)
+	_, exists := installedExecutables[token]
+	return exists
+}
+
 func orDash(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "—"
@@ -755,6 +796,10 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 	installName := installToken(app)
 	summary := stripTags(app.Summary)
 
+	// Check if installed
+	installedExecutables := getInstalledExecutables()
+	isInstalled := isAppInstalled(app, installedExecutables)
+
 	// Version/size only here (not in interactive preview) — avoids UI lag
 	hint := fetchReleaseHint(mirror, app.Name)
 	if hint == nil {
@@ -763,7 +808,11 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 
 	// ── Header ──────────────────────────────────────────
 	fmt.Println()
-	fmt.Printf("%s %s\n", tui.Blue("◆"), tui.Yellow(app.Name))
+	nameDisplay := tui.Yellow(app.Name)
+	if isInstalled {
+		nameDisplay = tui.Green(app.Name + " " + tui.Green("✓ installed"))
+	}
+	fmt.Printf("%s %s\n", tui.Blue("◆"), nameDisplay)
 	if summary != "" && !strings.EqualFold(strings.TrimSpace(summary), strings.TrimSpace(app.Name)) {
 		fmt.Printf("  %s\n", trunc(summary, 72))
 	}
@@ -808,8 +857,13 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 	// ── Actions ─────────────────────────────────────────
 	fmt.Println()
 	fmt.Printf("%s\n", tui.Blue("Actions"))
-	fmt.Printf("  Install   %s\n", tui.Green("appman install "+installName))
-	fmt.Printf("  Search    %s\n", tui.Yellow("appman search "+installName))
+	if isInstalled {
+		fmt.Printf("  Update    %s\n", tui.Green("appman update "+installName))
+		fmt.Printf("  Search    %s\n", tui.Yellow("appman search "+installName))
+	} else {
+		fmt.Printf("  Install   %s\n", tui.Green("appman install "+installName))
+		fmt.Printf("  Search    %s\n", tui.Yellow("appman search "+installName))
+	}
 	fmt.Println()
 }
 
@@ -834,6 +888,9 @@ func linkTypeRank(t string) int {
 
 // presentSearchResults prints engine or fallback matches in the standard layout.
 func presentSearchResults(mirror, query, filter string, entries []engine.ScoredEntry) error {
+	// Get installed apps to mark them in results
+	installedExecutables := getInstalledExecutables()
+
 	if len(entries) == 0 {
 		msg := query
 		if msg == "" {
@@ -870,6 +927,7 @@ func presentSearchResults(mirror, query, filter string, entries []engine.ScoredE
 		tui.Blue("CATEGORY"),
 		tui.Blue("MAINTAINER"),
 		tui.Blue("SUMMARY"),
+		tui.Blue("STATUS"),
 	)
 	const maxRows = 25
 	for i, se := range entries {
@@ -885,11 +943,22 @@ func presentSearchResults(mirror, query, filter string, entries []engine.ScoredE
 		if summary == "" {
 			summary = "—"
 		}
+		
+		// Check if installed
+		isInstalled := isAppInstalled(app, installedExecutables)
+		status := ""
+		nameDisplay := tui.Yellow(app.Name)
+		if isInstalled {
+			status = tui.Green("✓ installed")
+			nameDisplay = tui.Green(app.Name) // Green for installed
+		}
+		
 		tbl.AddRow(
-			tui.Yellow(app.Name),
+			nameDisplay,
 			cat,
 			orDash(app.Maintainer),
 			trunc(summary, 42),
+			status,
 		)
 	}
 	tbl.Render()
@@ -904,7 +973,12 @@ func presentSearchResults(mirror, query, filter string, entries []engine.ScoredE
 		limit = len(entries)
 	}
 	for i := 0; i < limit; i++ {
-		fmt.Printf("  %s\n", tui.Green("appman install "+installToken(*entries[i].Entry)))
+		app := *entries[i].Entry
+		if isAppInstalled(app, installedExecutables) {
+			fmt.Printf("  %s\n", tui.Blue("appman update "+installToken(app)))
+		} else {
+			fmt.Printf("  %s\n", tui.Green("appman install "+installToken(app)))
+		}
 	}
 	if len(entries) > limit {
 		fmt.Printf("  %s\n", tui.Yellow("…"))

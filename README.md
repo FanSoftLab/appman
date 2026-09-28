@@ -184,17 +184,17 @@ Here, `name_of_the_app_here` specifies the name of the application. This name wi
 
 **Install specific version:**
 ```bash
-appman install firefox --version 120.0
+appman install <appname> --version 120.0
 ```
 
 **Non-interactive install (for scripts/CI):**
 ```bash
-appman install firefox --silent --select-first
+appman install <appname> --silent --select-first
 ```
 
 **Install without desktop integration:**
 ```bash
-appman install firefox --no-integrate
+appman install <appname> --no-integrate
 ```
 
 ### Updating AppImages
@@ -203,8 +203,8 @@ AppImages can be optionally [automatically updated using the `appmand` daemon](#
 
 **Update one app** (name required):
 ```bash
-appman update firefox
-appman update firefox --silent
+appman update <appname>
+appman update <appname> --silent
 ```
 Uses embedded update info (zsync) when available; otherwise checks the original install source (catalog / GitHub).
 
@@ -217,23 +217,23 @@ Non-interactive bulk update (like `apt upgrade`).
 
 **Force full re-download (for AppImages without delta support):**
 ```bash
-appman install zoom
+appman install <appname>
 ```
 To install the latest version of Zoom (or any app) as a fresh install.
 
 **Update with AppImageUpdate (zsync delta):**
 ```bash
-appman update firefox --with-au
+appman update <appname> --with-au
 ```
 
 **Force remove before update (clean slate):**
 ```bash
-appman update firefox --force-remove
+appman update <appname> --force-remove
 ```
 
 **Non-interactive update:**
 ```bash
-appman update firefox --silent --select-first
+appman update <appname> --silent --select-first
 ```
 
 #### Upgrade All Apps

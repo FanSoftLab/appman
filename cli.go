@@ -62,7 +62,7 @@ func updateAppImageCliContextWrapper(context *cli.Context) error {
 	if appName == "" {
 		fmt.Printf("%s  App name is required.\n   Update one app:  %s\n   Update all apps: %s\n",
 			tui.Red("✗"),
-			tui.Yellow("appman update firefox"),
+			tui.Yellow("appman update <appname>"),
 			tui.Yellow("appman upgrade"))
 		return nil
 	}

@@ -83,6 +83,8 @@ type SearchOptions struct {
 	EnableFuzzy *bool
 	// MinScore minimum score threshold (0-100).
 	MinScore float64
+	// Diversify enables result diversification using MMR.
+	Diversify bool
 }
 
 // ScoredEntry represents a search result with its score.
@@ -107,6 +109,14 @@ type SearchResult struct {
 	FromCache  bool
 }
 
+// Suggestion represents a single autocomplete suggestion.
+type Suggestion struct {
+	Text        string // The suggestion text
+	Type        string // Type: "name", "id", "category", "maintainer", "expanded", "trigram", "correction"
+	Score       int    // Relevance score (higher = better)
+	Description string // Human-readable description
+}
+
 // ScoredResult is an internal result during scoring.
 type ScoredResult struct {
 	Idx   int
@@ -115,11 +125,14 @@ type ScoredResult struct {
 
 // SearchEngine is the main search interface.
 type SearchEngine struct {
-	index  *SearchIndex
-	scorer *Scorer
-	filter *FilterEngine
-	cache  *Cache
-	opts   EngineOptions
+	index         *SearchIndex
+	scorer        *Scorer
+	filter        *FilterEngine
+	cache         *Cache
+	opts          EngineOptions
+	queryExpander *QueryExpander
+	suggester     *SuggestionEngine
+	analytics     *SearchAnalytics
 }
 
 // FilterNode represents a node in the filter AST.

@@ -26,9 +26,29 @@ type SearchIndex struct {
 	categoryBitsets  map[string]*BitSet
 	idToIdx          map[string]int
 
+	// BM25 statistics for relevance scoring
+	// Term document frequencies per field
+	nameTermFreq       map[string]int
+	idTermFreq         map[string]int
+	summaryTermFreq    map[string]int
+	maintainerTermFreq map[string]int
+	categoryTermFreq   map[string]int
+
+	// Per-document term frequencies (for fast BM25 scoring)
+	nameTermFreqs       []map[string]int
+	idTermFreqs         []map[string]int
+	summaryTermFreqs    []map[string]int
+	maintainerTermFreqs []map[string]int
+
+	// Category hierarchy for hierarchical filtering
+	categoryTree    map[string][]string // parent -> children
+	categoryParents map[string]string   // child -> parent
+
 	// Metadata
 	entryCount  int
 	avgNameLen  int
+	avgIDLen    int
+	avgSummaryLen int
 	version     string
 	builtAt     time.Time
 }

@@ -189,6 +189,24 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 		candidates = intersectSorted(candidates, idx.ngramIndex[freqs[i].hash])
 	}
 	
+	// If intersection is too small (or empty), fall back to union of all trigrams
+	// This handles short queries, typos, and partial matches
+	if len(candidates) < maxCandidates/4 {
+		// Union of all matching trigrams
+		unionSet := make(map[uint32]struct{})
+		for _, tf := range freqs {
+			if postings, ok := idx.ngramIndex[tf.hash]; ok {
+				for _, c := range postings {
+					unionSet[c] = struct{}{}
+				}
+			}
+		}
+		candidates = make([]uint32, 0, len(unionSet))
+		for c := range unionSet {
+			candidates = append(candidates, c)
+		}
+	}
+	
 	// Convert to []int and limit
 	result := make([]int, 0, min(len(candidates), maxCandidates))
 	for _, c := range candidates {
@@ -206,7 +224,7 @@ func intersectSorted(a, b []uint32) []uint32 {
 	if len(a) == 0 || len(b) == 0 {
 		return nil
 	}
-	result := make([]uint32, 0, min(len(a), len(b)))
+	result := make([]uint32, 0, minUint32(uint32(len(a)), uint32(len(b))))
 	i, j := 0, 0
 	for i < len(a) && j < len(b) {
 		if a[i] == b[j] {
@@ -220,11 +238,4 @@ func intersectSorted(a, b []uint32) []uint32 {
 		}
 	}
 	return result
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

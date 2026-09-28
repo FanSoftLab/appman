@@ -142,6 +142,40 @@ func BenchmarkLevenshteinDistance(b *testing.B) {
 	}
 }
 
+// BenchmarkSuggestions benchmarks autocomplete suggestions.
+func BenchmarkSuggestions(b *testing.B) {
+	apps := generateTestApps(5000)
+	e := NewSearchEngine(EngineOptions{
+		CacheMode: CacheModeDisabled,
+		MaxCandidates: 1000,
+	})
+	e.BuildIndex(apps)
+	queries := []string{"fire", "vis", "doc", "kub", "ter", "edit", "net"}
+	b.ResetTimer()
+	for b.Loop() {
+		for _, q := range queries {
+			e.Suggest(q)
+		}
+	}
+}
+
+// BenchmarkBM25Scoring benchmarks BM25 scoring.
+func BenchmarkBM25Scoring(b *testing.B) {
+	apps := generateTestApps(5000)
+	e := NewSearchEngine(EngineOptions{
+		CacheMode: CacheModeDisabled,
+		MaxCandidates: 1000,
+	})
+	e.BuildIndex(apps)
+	queries := []string{"firefox browser", "code editor", "container orchestration", "database sql"}
+	b.ResetTimer()
+	for b.Loop() {
+		for _, q := range queries {
+			e.Search(SearchOptions{Query: q, Limit: 20})
+		}
+	}
+}
+
 // Helper functions for benchmarks
 
 func generateTestApps(n int) []types.AppmanIndex {

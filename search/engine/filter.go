@@ -96,7 +96,8 @@ func (f *FilterEngine) parseToken(token string) (FilterNode, error) {
 			// category / cat → dedicated bitset filter
 			if field == "category" || field == "cat" {
 				vals := splitComma(value)
-				return &CategoryFilter{Values: vals}, nil
+				cf := &CategoryFilter{Values: vals, IncludeChildren: true}
+				return cf, nil
 			}
 			op := FilterOpContains
 			switch token[i] {
@@ -111,7 +112,8 @@ func (f *FilterEngine) parseToken(token string) (FilterNode, error) {
 		}
 	}
 	// Default: treat as category filter for backward compatibility
-	return &CategoryFilter{Values: splitComma(token)}, nil
+	cf := &CategoryFilter{Values: splitComma(token), IncludeChildren: true}
+	return cf, nil
 }
 
 func splitComma(s string) []string {
@@ -230,14 +232,20 @@ func (f *NotFilter) Evaluate(idx *SearchIndex) *BitSet {
 
 // CategoryFilter matches entries by category name.
 type CategoryFilter struct {
-	Values []string
+	Values       []string
+	IncludeChildren bool // Whether to include child categories
+}
+
+// SetIncludeChildren enables hierarchical category matching.
+func (f *CategoryFilter) SetIncludeChildren(include bool) {
+	f.IncludeChildren = include
 }
 
 func (f *CategoryFilter) Evaluate(idx *SearchIndex) *BitSet {
 	if len(f.Values) == 0 {
 		return NewBitSet(uint(idx.entryCount))
 	}
-	
+
 	var result *BitSet
 	for _, val := range f.Values {
 		val = strings.ToLower(strings.TrimSpace(val))
@@ -248,8 +256,22 @@ func (f *CategoryFilter) Evaluate(idx *SearchIndex) *BitSet {
 				result = result.Union(bs)
 			}
 		}
+
+		// Include child categories if hierarchy is available
+		if f.IncludeChildren && idx.categoryTree != nil {
+			children := idx.categoryTree[val]
+			for _, child := range children {
+				if bs, ok := idx.categoryBitsets[child]; ok {
+					if result == nil {
+						result = bs.Clone()
+					} else {
+						result = result.Union(bs)
+					}
+				}
+			}
+		}
 	}
-	
+
 	if result == nil {
 		return NewBitSet(uint(idx.entryCount)) // empty
 	}

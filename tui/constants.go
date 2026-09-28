@@ -51,7 +51,7 @@ func AppHelpTemplate() string {
       Flags:
         --github              Treat --from as GitHub owner/repo
         --from owner/repo     Repository that publishes AppImage assets
-        firefox               Local name / binary name (optional if derived from repo)
+        <appname>               Local name / binary name (optional if derived from repo)
         --executable NAME     Override the binary name in ~/.local/bin
         --select-first        Pick latest release + first matching asset (no prompts)
         --silent, -q          Non-interactive (scripts/CI)
@@ -63,20 +63,20 @@ func AppHelpTemplate() string {
         appman install --from ./Firefox-x86_64.AppImage --executable firefox
 
 %s
-   appman update firefox         Update one app (name required)
-   appman update firefox --silent
-   appman update firefox --force
+   appman update <appname>         Update one app (name required)
+   appman update <appname> --silent
+   appman update <appname> --force
    appman upgrade                Update all installed apps
 
 %s
    appman list
-   appman info firefox
+   appman info <appname>
    appman history
-   appman history firefox
-   appman remove firefox
-   appman search --name firefox
+   appman history <appname>
+   appman remove <appname>
+   appman search --name <appname>
    appman repair
-   appman repair firefox --github --from <owner>/<repo>
+   appman repair <appname> --github --from <owner>/<repo>
    appman config
    appman config --set integrate=yes
    appman config --set localstore=~/AppImages
@@ -87,10 +87,10 @@ func AppHelpTemplate() string {
    See: appman config --help
 
 %s
-   Catalog name:   appman install firefox
+   Catalog name:   appman install <appname>
    GitHub:         appman install --github --from <owner>/<repo> firefox
    Direct URL:     appman install --from <url> --executable firefox
-   Update one:     appman update firefox
+   Update one:     appman update <appname>
    Update all:     appman upgrade
    Command help:   appman <command> --help
 `,

@@ -15,16 +15,36 @@ import (
 func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	start := time.Now()
 
-	// Get candidate set
-	var candidates []int
-	if opts.Query != "" {
-		candidates = e.index.CandidateSet(opts.Query, e.opts.MaxCandidates)
-	} else {
-		// No query - return all (up to limit)
-		candidates = make([]int, e.index.entryCount)
-		for i := range candidates {
-			candidates[i] = i
+	// Expand query with synonyms/aliases for better recall
+	expandedQueries := []string{opts.Query}
+	if opts.Query != "" && e.queryExpander != nil {
+		expandedQueries = e.queryExpander.Expand(opts.Query)
+	}
+
+	// Get candidate set - use union of candidates from all expanded queries
+	var allCandidates []int
+	candidateSet := make(map[int]struct{})
+
+	for _, q := range expandedQueries {
+		var candidates []int
+		if q != "" {
+			candidates = e.index.CandidateSet(q, e.opts.MaxCandidates)
+		} else {
+			// No query - return all (up to limit)
+			candidates = make([]int, e.index.entryCount)
+			for i := range candidates {
+				candidates[i] = i
+			}
 		}
+
+		for _, c := range candidates {
+			candidateSet[c] = struct{}{}
+		}
+	}
+
+	allCandidates = make([]int, 0, len(candidateSet))
+	for c := range candidateSet {
+		allCandidates = append(allCandidates, c)
 	}
 
 	// Apply filter if specified
@@ -33,11 +53,11 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 		if err != nil {
 			return SearchResult{}, err
 		}
-		candidates = e.filter.ApplyCandidates(candidates, filterNode)
+		allCandidates = e.filter.ApplyCandidates(allCandidates, filterNode)
 	}
 
-	// Score candidates
-	scored := e.scorer.ScoreBatch(candidates, opts.Query)
+	// Score candidates using the ORIGINAL query (not expanded) for scoring relevance
+	scored := e.scorer.ScoreBatch(allCandidates, opts.Query)
 
 	// Apply minimum score threshold
 	if opts.MinScore > 0 {
@@ -55,7 +75,11 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	if len(scored) > limit {
+
+	// Apply MMR diversification for better result variety (if enabled)
+	if opts.Diversify && len(scored) > limit {
+		scored = applyMMR(scored, e.index, limit, 0.7)
+	} else if len(scored) > limit {
 		scored = scored[:limit]
 	}
 
@@ -71,12 +95,180 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 		}
 	}
 
+	searchTime := time.Since(start)
+	fromCache := e.cache != nil && e.cache.mode == CacheModeFile
+
+	// Record analytics
+	if e.analytics != nil {
+		e.analytics.RecordQuery(opts.Query, len(entries), searchTime, fromCache)
+		if opts.Filter != "" {
+			e.analytics.RecordFilterUsage(opts.Filter)
+		}
+	}
+
 	return SearchResult{
 		Entries:    entries,
 		TotalHits:  len(scored),
-		SearchTime: time.Since(start),
-		FromCache:  e.cache != nil && e.cache.mode == CacheModeFile,
+		SearchTime: searchTime,
+		FromCache:  fromCache,
 	}, nil
+}
+
+// applyMMR applies Maximal Marginal Relevance to diversify results.
+// lambda controls the trade-off between relevance (1.0) and diversity (0.0).
+func applyMMR(scored []ScoredResult, index *SearchIndex, limit int, lambda float64) []ScoredResult {
+	if len(scored) <= limit || lambda >= 1.0 {
+		if len(scored) > limit {
+			return scored[:limit]
+		}
+		return scored
+	}
+
+	selected := make([]ScoredResult, 0, limit)
+	remaining := make([]ScoredResult, len(scored))
+	copy(remaining, scored)
+
+	// Select first result (highest score)
+	selected = append(selected, remaining[0])
+	remaining = remaining[1:]
+
+	// Iteratively select results that maximize MMR score
+	for len(selected) < limit && len(remaining) > 0 {
+		bestIdx := -1
+		bestMMR := -1.0
+
+		for i, candidate := range remaining {
+			// Compute similarity to already selected results
+			maxSim := 0.0
+			for _, sel := range selected {
+				sim := computeSimilarity(index, candidate.Idx, sel.Idx)
+				if sim > maxSim {
+					maxSim = sim
+				}
+			}
+
+			// MMR = lambda * relevance - (1 - lambda) * max_similarity
+			// Normalize relevance to 0-1 range (assuming max score ~1000)
+			relevance := candidate.Score / 1000.0
+			if relevance > 1.0 {
+				relevance = 1.0
+			}
+			mmr := lambda*relevance - (1.0-lambda)*maxSim
+
+			if mmr > bestMMR {
+				bestMMR = mmr
+				bestIdx = i
+			}
+		}
+
+		if bestIdx >= 0 {
+			selected = append(selected, remaining[bestIdx])
+			// Remove selected from remaining
+			remaining = append(remaining[:bestIdx], remaining[bestIdx+1:]...)
+		} else {
+			break
+		}
+	}
+
+	return selected
+}
+
+// computeSimilarity computes Jaccard similarity between two entries based on categories and terms.
+func computeSimilarity(index *SearchIndex, idx1, idx2 int) float64 {
+	if index == nil || idx1 < 0 || idx2 < 0 || idx1 >= index.entryCount || idx2 >= index.entryCount {
+		return 0
+	}
+
+	// Category overlap (primary signal)
+	cats1 := make(map[string]struct{})
+	for _, c := range index.categories[idx1] {
+		cats1[strings.ToLower(c)] = struct{}{}
+	}
+
+	cats2 := make(map[string]struct{})
+	for _, c := range index.categories[idx2] {
+		cats2[strings.ToLower(c)] = struct{}{}
+	}
+
+	intersection := 0
+	union := len(cats1)
+	for c := range cats2 {
+		if _, ok := cats1[c]; ok {
+			intersection++
+		} else {
+			union++
+		}
+	}
+
+	if union == 0 {
+		return 0
+	}
+
+	catSim := float64(intersection) / float64(union)
+
+	// Name similarity (secondary signal)
+	name1 := index.names[idx1]
+	name2 := index.names[idx2]
+	nameSim := stringSimilarity(name1, name2)
+
+	// Weighted combination: 70% category, 30% name
+	return 0.7*catSim + 0.3*nameSim
+}
+
+// stringSimilarity computes a simple string similarity (Jaro-Winkler approximation).
+func stringSimilarity(a, b string) float64 {
+	if a == b {
+		return 1.0
+	}
+	if len(a) == 0 || len(b) == 0 {
+		return 0.0
+	}
+
+	// Simple Jaccard on character trigrams
+	trigramsA := getTrigrams(a)
+	trigramsB := getTrigrams(b)
+
+	intersection := 0
+	for t := range trigramsA {
+		if trigramsB[t] {
+			intersection++
+		}
+	}
+
+	union := len(trigramsA) + len(trigramsB) - intersection
+	if union == 0 {
+		return 0
+	}
+
+	return float64(intersection) / float64(union)
+}
+
+func getTrigrams(s string) map[string]bool {
+	result := make(map[string]bool)
+	runes := []rune(s)
+	for i := 0; i <= len(runes)-3; i++ {
+		result[string(runes[i:i+3])] = true
+	}
+	return result
+}
+
+// RecordClick records a user click on a search result for analytics.
+func (e *SearchEngine) RecordClick(position int) {
+	if e.analytics != nil {
+		e.analytics.RecordClick(position)
+	}
+}
+
+// RecordSuggestionClick records a user click on a suggestion for analytics.
+func (e *SearchEngine) RecordSuggestionClick() {
+	if e.analytics != nil {
+		e.analytics.RecordSuggestionClick()
+	}
+}
+
+// GetAnalytics returns the search analytics.
+func (e *SearchEngine) GetAnalytics() *SearchAnalytics {
+	return e.analytics
 }
 
 // SearchStreaming performs a search and streams results via a channel.
@@ -87,14 +279,35 @@ func (e *SearchEngine) SearchStreaming(opts SearchOptions) <-chan ScoredEntry {
 	go func() {
 		defer close(ch)
 
-		var candidates []int
-		if opts.Query != "" {
-			candidates = e.index.CandidateSet(opts.Query, e.opts.MaxCandidates)
-		} else {
-			candidates = make([]int, e.index.entryCount)
-			for i := range candidates {
-				candidates[i] = i
+		// Expand query with synonyms/aliases for better recall
+		expandedQueries := []string{opts.Query}
+		if opts.Query != "" && e.queryExpander != nil {
+			expandedQueries = e.queryExpander.Expand(opts.Query)
+		}
+
+		// Get candidate set - use union of candidates from all expanded queries
+		var allCandidates []int
+		candidateSet := make(map[int]struct{})
+
+		for _, q := range expandedQueries {
+			var candidates []int
+			if q != "" {
+				candidates = e.index.CandidateSet(q, e.opts.MaxCandidates)
+			} else {
+				candidates = make([]int, e.index.entryCount)
+				for i := range candidates {
+					candidates[i] = i
+				}
 			}
+
+			for _, c := range candidates {
+				candidateSet[c] = struct{}{}
+			}
+		}
+
+		allCandidates = make([]int, 0, len(candidateSet))
+		for c := range candidateSet {
+			allCandidates = append(allCandidates, c)
 		}
 
 		if opts.Filter != "" {
@@ -102,7 +315,7 @@ func (e *SearchEngine) SearchStreaming(opts SearchOptions) <-chan ScoredEntry {
 			if err != nil {
 				return
 			}
-			candidates = e.filter.ApplyCandidates(candidates, filterNode)
+			allCandidates = e.filter.ApplyCandidates(allCandidates, filterNode)
 		}
 
 		limit := opts.Limit
@@ -111,7 +324,7 @@ func (e *SearchEngine) SearchStreaming(opts SearchOptions) <-chan ScoredEntry {
 		}
 
 		// Score all candidates first
-		scored := e.scorer.ScoreBatch(candidates, opts.Query)
+		scored := e.scorer.ScoreBatch(allCandidates, opts.Query)
 
 		// Apply min score
 		if opts.MinScore > 0 {
@@ -157,23 +370,35 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 	}
 
 	idx := &SearchIndex{
-		entries:     make([]types.AppmanIndex, len(entries)),
-		names:       make([]string, len(entries)),
-		ids:         make([]string, len(entries)),
-		summaries:   make([]string, len(entries)),
-		maintainers: make([]string, len(entries)),
-		categories:  make([][]string, len(entries)),
-		images:      make([]string, len(entries)),
-		links:       make([][]types.AppmanSource, len(entries)),
-		idToIdx:     make(map[string]int),
-		version:     e.opts.IndexVersion,
-		builtAt:     time.Now(),
+		entries:            make([]types.AppmanIndex, len(entries)),
+		names:              make([]string, len(entries)),
+		ids:                make([]string, len(entries)),
+		summaries:          make([]string, len(entries)),
+		maintainers:        make([]string, len(entries)),
+		categories:         make([][]string, len(entries)),
+		images:             make([]string, len(entries)),
+		links:              make([][]types.AppmanSource, len(entries)),
+		idToIdx:            make(map[string]int),
+		nameTermFreq:       make(map[string]int),
+		idTermFreq:         make(map[string]int),
+		summaryTermFreq:    make(map[string]int),
+		maintainerTermFreq: make(map[string]int),
+		categoryTermFreq:   make(map[string]int),
+		nameTermFreqs:      make([]map[string]int, len(entries)),
+		idTermFreqs:        make([]map[string]int, len(entries)),
+		summaryTermFreqs:   make([]map[string]int, len(entries)),
+		maintainerTermFreqs: make([]map[string]int, len(entries)),
+		version:            e.opts.IndexVersion,
+		builtAt:            time.Now(),
 	}
 
 	// Copy and preprocess entries
 	categorySet := make(map[string]struct{})
 	totalNameLen := 0
+	totalIDLen := 0
+	totalSummaryLen := 0
 
+	// First pass: collect term frequencies per field
 	for i, entry := range entries {
 		idx.entries[i] = entry
 
@@ -193,16 +418,44 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 
 		idx.idToIdx[entry.ID] = i
 		totalNameLen += len(nameLower)
+		totalIDLen += len(idLower)
+		totalSummaryLen += len(summaryLower)
+
+		// Build per-document term frequencies
+		idx.nameTermFreqs[i] = make(map[string]int)
+		for _, term := range tokenize(nameLower) {
+			idx.nameTermFreq[term]++
+			idx.nameTermFreqs[i][term]++
+		}
+		idx.idTermFreqs[i] = make(map[string]int)
+		for _, term := range tokenize(idLower) {
+			idx.idTermFreq[term]++
+			idx.idTermFreqs[i][term]++
+		}
+		idx.summaryTermFreqs[i] = make(map[string]int)
+		for _, term := range tokenize(summaryLower) {
+			idx.summaryTermFreq[term]++
+			idx.summaryTermFreqs[i][term]++
+		}
+		idx.maintainerTermFreqs[i] = make(map[string]int)
+		for _, term := range tokenize(maintainerLower) {
+			idx.maintainerTermFreq[term]++
+			idx.maintainerTermFreqs[i][term]++
+		}
 
 		// Collect unique categories
 		for _, cat := range entry.Categories {
-			categorySet[strings.ToLower(cat)] = struct{}{}
+			catLower := strings.ToLower(cat)
+			categorySet[catLower] = struct{}{}
+			idx.categoryTermFreq[catLower]++
 		}
 	}
 
 	idx.entryCount = len(entries)
 	if idx.entryCount > 0 {
 		idx.avgNameLen = totalNameLen / idx.entryCount
+		idx.avgIDLen = totalIDLen / idx.entryCount
+		idx.avgSummaryLen = totalSummaryLen / idx.entryCount
 	}
 
 	// Build n-gram index
@@ -223,6 +476,9 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 		idx.categoryBitsets[cat] = bs
 	}
 
+	// Build category hierarchy
+	idx.categoryTree, idx.categoryParents = buildCategoryHierarchy(categorySet)
+
 	e.index = idx
 	var weights ScoringWeights
 	if e.opts.ScoringWeights != nil {
@@ -230,6 +486,7 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 	}
 	e.scorer = NewScorer(weights, idx)
 	e.filter = NewFilterEngine(idx)
+	e.suggester = NewSuggestionEngine(idx, e.queryExpander)
 
 	// Save to cache if enabled
 	if e.cache != nil {
@@ -239,6 +496,57 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 	}
 
 	return nil
+}
+
+// buildCategoryHierarchy builds a parent-child relationship map for categories.
+// Uses common prefixes and known category groupings.
+func buildCategoryHierarchy(categories map[string]struct{}) (map[string][]string, map[string]string) {
+	tree := make(map[string][]string)
+	parents := make(map[string]string)
+
+	// Known category hierarchy for tech/apps
+	hierarchy := map[string][]string{
+		"development":   {"editor", "ide", "terminal", "shell", "cli", "debugger", "profiler", "build", "vcs", "git", "github", "gitlab", "ci", "cd", "testing", "linter", "formatter"},
+		"network":       {"vpn", "proxy", "firewall", "dns", "ssh", "remote", "download", "transfer", "sync", "sharing", "web", "browser", "api", "http", "grpc"},
+		"database":      {"sql", "nosql", "cache", "kv", "key-value", "postgres", "mysql", "redis", "mongodb", "sqlite", "migration", "orm"},
+		"container":     {"docker", "kubernetes", "k8s", "podman", "helm", "orchestration", "registry", "image", "runtime"},
+		"cloud":         {"aws", "gcp", "azure", "serverless", "faas", "iaas", "paas", "infrastructure", "terraform", "pulumi", "ansible"},
+		"monitoring":    {"observability", "metrics", "logging", "tracing", "alerting", "prometheus", "grafana", "loki", "jaeger", "zipkin"},
+		"security":      {"vulnerability", "scan", "audit", "compliance", "encryption", "secrets", "vault", "auth", "oauth", "sso"},
+		"utility":       {"file", "archive", "compression", "backup", "sync", "rename", "search", "find", "diff", "patch", "convert", "format"},
+		"editor":        {"code", "text", "markdown", "notes", "wiki", "documentation", "writing", "publishing"},
+		"terminal":      {"shell", "console", "cli", "multiplexer", "tmux", "screen", "prompt", "completion"},
+		"multimedia":    {"image", "video", "audio", "editor", "viewer", "player", "converter", "streaming", "recording"},
+		"communication": {"chat", "email", "video", "conferencing", "messaging", "irc", "matrix", "slack", "discord", "telegram"},
+		"productivity":  {"notes", "todo", "calendar", "timer", "pomodoro", "focus", "time", "tracking", "project", "task"},
+		"system":        {"monitor", "process", "memory", "disk", "cpu", "network", "service", "daemon", "init", "log", "journal"},
+		"virtualization": {"vm", "hypervisor", "qemu", "virtualbox", "vmware", "libvirt", "kvm", "xen"},
+	}
+
+	// Build tree from known hierarchy
+	for parent, children := range hierarchy {
+		for _, child := range children {
+			if _, ok := categories[child]; ok {
+				tree[parent] = append(tree[parent], child)
+				parents[child] = parent
+			}
+		}
+	}
+
+	// Add uncategorized categories as root level
+	for cat := range categories {
+		if _, hasParent := parents[cat]; !hasParent {
+			if _, ok := hierarchy[cat]; ok {
+				// This is a known parent category
+				continue // already processed
+			}
+			// Unknown category - treat as root
+			tree["other"] = append(tree["other"], cat)
+			parents[cat] = "other"
+		}
+	}
+
+	return tree, parents
 }
 
 // GetEntry returns an entry by index.
@@ -357,47 +665,37 @@ func linkRank(t string) int {
 	}
 }
 
-
-// Helper functions (duplicated from cli.go for standalone engine use)
-func stripTags(s string) string {
-	var b strings.Builder
-	inTag := false
-	for _, r := range s {
-		switch {
-		case r == '<':
-			inTag = true
-		case r == '>':
-			inTag = false
-		case !inTag:
-			b.WriteRune(r)
-		}
+// Suggest returns autocomplete suggestions for a partial query.
+func (e *SearchEngine) Suggest(prefix string) []Suggestion {
+	if e.suggester == nil {
+		return nil
 	}
-	return strings.Join(strings.Fields(b.String()), " ")
+	if e.analytics != nil {
+		e.analytics.RecordSuggestionRequest()
+	}
+	return e.suggester.Suggest(prefix)
 }
 
-func splitByWidth(str string, size int) []string {
-	if size < 8 {
-		size = 40
+// SuggestCategories returns category suggestions for a prefix.
+func (e *SearchEngine) SuggestCategories(prefix string) []Suggestion {
+	if e.suggester == nil {
+		return nil
 	}
-	runes := []rune(str)
-	var out []string
-	for i := 0; i < len(runes); i += size {
-		end := i + size
-		if end > len(runes) {
-			end = len(runes)
-		}
-		out = append(out, string(runes[i:end]))
-	}
-	return out
+	return e.suggester.SuggestCategories(prefix)
 }
 
-func trunc(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
+// PopularQueries returns popular search terms from the index.
+func (e *SearchEngine) PopularQueries(limit int) []string {
+	if e.suggester == nil {
+		return nil
 	}
-	if max <= 1 {
-		return string(r[:max])
+	return e.suggester.PopularQueries(limit)
+}
+
+// SearchSuggestions returns "did you mean" corrections for a query.
+func (e *SearchEngine) SearchSuggestions(query string, maxDist int) []Suggestion {
+	if e.suggester == nil {
+		return nil
 	}
-	return string(r[:max-1]) + "…"
+	return e.suggester.SearchSuggestions(query, maxDist)
 }
