@@ -298,19 +298,27 @@ func buildSearchCommand() *cli.Command {
 		Description: `Search the AppImage catalog for available applications.
 
 MODES
-   appman search              Interactive fuzzy finder with preview
-                              Enter — full details · Esc — cancel
+   appman search                   Interactive finder (list + preview)
+   appman search <query>           Non-interactive search
+   appman search -c Office         Only apps in category Office
+   appman search -c Network vlc    Query within a category
+   appman search --list-categories List all catalog categories
 
-   appman search <query>      Non-interactive search by name / id / category
-   appman search --name <q>   Same as positional query
+CATEGORY FILTER
+   --category / -c accepts one or more categories (comma-separated).
+   Matching is case-insensitive. Multiple values mean OR
+   (e.g. -c "Network,Utility").
 
 EXAMPLES:
    appman search
    appman search Obsidian
-   appman search firefox
-   appman search --name office`,
+   appman search -c Office
+   appman search -c Office notes
+   appman search --list-categories`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "name", Aliases: []string{"n"}, Usage: "Search query (same as positional argument)"},
+			&cli.StringFlag{Name: "category", Aliases: []string{"c"}, Usage: "Filter by category (comma-separated, OR)"},
+			&cli.BoolFlag{Name: "list-categories", Usage: "List all categories in the catalog and exit"},
 		},
 	}
 }

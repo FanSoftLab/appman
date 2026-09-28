@@ -187,7 +187,13 @@ func searchAppImagesCliContextWrapper(context *cli.Context) error {
 	if name == "" {
 		name = context.Args().First()
 	}
-	err = search.WithCliAndName(mirror, name)
+	category := context.String("category")
+	listCats := context.Bool("list-categories")
+	err = search.WithCliOptions(mirror, search.CliOptions{
+		Query:           name,
+		Category:        category,
+		ListCategories:  listCats,
+	})
 
 	return err
 }

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.4
 ARG APP_NAME=appman
 
-FROM golang:1.23-bookworm AS builder
+FROM golang:latest AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
