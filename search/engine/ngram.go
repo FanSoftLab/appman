@@ -6,7 +6,6 @@ import (
 	"unicode"
 
 	"appman/types"
-	"golang.org/x/text/unicode/norm"
 )
 
 // FNV-1a 32-bit constants
@@ -18,8 +17,8 @@ const (
 // GenerateTrigrams returns FNV-1a hashes of all trigrams with boundary markers.
 // Input is normalized to NFC and lowercased.
 func GenerateTrigrams(s string) []uint32 {
-	// Normalize to NFC and lowercase
-	s = norm.NFC.String(strings.ToLower(s))
+	// Normalize to NFC and lowercase (Latin + Cyrillic + …)
+	s = normalizeQuery(s)
 	
 	// Pad with boundaries: ^ at start, $ at end
 	// e.g., "firefox" -> "^fi", "fir", "ire", "ref", "efo", "fox", "ox$"
@@ -207,6 +206,24 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 		}
 	}
 	
+	// Always include direct name/id substring matches (trigrams can miss short / odd tokens)
+	q := normalizeQuery(strings.TrimSpace(query))
+	seen := make(map[uint32]struct{}, len(candidates))
+	for _, c := range candidates {
+		seen[c] = struct{}{}
+	}
+	if q != "" && idx.names != nil {
+		for i, name := range idx.names {
+			if strings.Contains(name, q) || (i < len(idx.ids) && strings.Contains(idx.ids[i], q)) {
+				u := uint32(i)
+				if _, ok := seen[u]; !ok {
+					candidates = append(candidates, u)
+					seen[u] = struct{}{}
+				}
+			}
+		}
+	}
+
 	// Convert to []int and limit
 	result := make([]int, 0, min(len(candidates), maxCandidates))
 	for _, c := range candidates {
@@ -215,7 +232,7 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 			break
 		}
 	}
-	
+
 	return result
 }
 

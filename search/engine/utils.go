@@ -3,38 +3,46 @@ package engine
 
 import (
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
+// normalizeQuery prepares text for indexing/search: NFC + lowercase.
+// Works for Latin and Cyrillic (and other Unicode scripts).
+func normalizeQuery(text string) string {
+	return strings.ToLower(norm.NFC.String(text))
+}
+
 // tokenize splits text into terms for BM25 indexing.
-// Uses simple word boundary splitting on non-alphanumeric characters.
+// Accepts any Unicode letter or digit (Cyrillic, Latin, etc.).
 func tokenize(text string) []string {
 	if text == "" {
 		return nil
 	}
-	// Lowercase for case-insensitive matching
-	text = strings.ToLower(text)
-	// Split on non-alphanumeric (keep alphanumeric sequences)
+	text = normalizeQuery(text)
 	var terms []string
 	var current strings.Builder
-	for _, r := range text {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			current.WriteRune(r)
-		} else {
-			if current.Len() > 0 {
-				term := current.String()
-				if len(term) >= 2 { // Skip very short terms
-					terms = append(terms, term)
-				}
-				current.Reset()
-			}
+	flush := func() {
+		if current.Len() == 0 {
+			return
 		}
-	}
-	if current.Len() > 0 {
 		term := current.String()
-		if len(term) >= 2 {
+		// Allow single-rune CJK etc., but keep min 1; for Latin/Cyrillic min 2 is fine
+		r := []rune(term)
+		if len(r) >= 1 {
 			terms = append(terms, term)
 		}
+		current.Reset()
 	}
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			current.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
 	return terms
 }
 

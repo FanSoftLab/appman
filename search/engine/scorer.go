@@ -37,22 +37,42 @@ func (s *Scorer) Score(entryIdx int, query string) ScoredResult {
 }
 
 // ScoreBatch computes scores for multiple entries and returns sorted results.
+// Order is stable: higher score first, then name A–Z, then index.
+// Zero-score hits are dropped when query is non-empty (avoids junk results).
 func (s *Scorer) ScoreBatch(indices []int, query string) []ScoredResult {
+	q := strings.TrimSpace(query)
 	results := make([]ScoredResult, 0, len(indices))
 	for _, idx := range indices {
-		results = append(results, s.Score(idx, query))
+		r := s.Score(idx, q)
+		if q != "" && r.Score <= 0 {
+			continue
+		}
+		results = append(results, r)
 	}
 
-	// Sort by score descending using Go's efficient sort (O(n log n))
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Score > results[j].Score
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].Score != results[j].Score {
+			return results[i].Score > results[j].Score
+		}
+		// Tie-break by name for deterministic UI (no "jumping")
+		ni, nj := "", ""
+		if s.index != nil && results[i].Idx >= 0 && results[i].Idx < len(s.index.names) {
+			ni = s.index.names[results[i].Idx]
+		}
+		if s.index != nil && results[j].Idx >= 0 && results[j].Idx < len(s.index.names) {
+			nj = s.index.names[results[j].Idx]
+		}
+		if ni != nj {
+			return ni < nj
+		}
+		return results[i].Idx < results[j].Idx
 	})
 	return results
 }
 
 // scoreEntry computes the detailed score for an entry.
 func (s *Scorer) scoreEntry(entryIdx int, query string) (float64, []FieldMatch) {
-	q := strings.ToLower(query)
+	q := normalizeQuery(query)
 	if q == "" {
 		return 0, nil
 	}

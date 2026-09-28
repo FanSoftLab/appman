@@ -59,6 +59,12 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	// Score candidates using the ORIGINAL query (not expanded) for scoring relevance
 	scored := e.scorer.ScoreBatch(allCandidates, opts.Query)
 
+	// When user typed a query: only keep apps that actually match textually.
+	// This makes the list shrink instead of merely re-ordering the whole catalog.
+	if q := strings.TrimSpace(opts.Query); q != "" {
+		scored = filterTextualMatches(e.index, scored, q)
+	}
+
 	// Apply minimum score threshold
 	if opts.MinScore > 0 {
 		filtered := make([]ScoredResult, 0, len(scored))
@@ -69,6 +75,9 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 		}
 		scored = filtered
 	}
+
+	// Hits before limit (for "found X of Y")
+	totalHits := len(scored)
 
 	// Apply limit
 	limit := opts.Limit
@@ -106,12 +115,52 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 		}
 	}
 
+	catalogTotal := 0
+	if e.index != nil {
+		catalogTotal = e.index.entryCount
+	}
 	return SearchResult{
-		Entries:    entries,
-		TotalHits:  len(scored),
-		SearchTime: searchTime,
-		FromCache:  fromCache,
+		Entries:      entries,
+		TotalHits:    totalHits,
+		CatalogTotal: catalogTotal,
+		SearchTime:   searchTime,
+		FromCache:    fromCache,
 	}, nil
+}
+
+
+// filterTextualMatches keeps only entries where the query appears in
+// name, id, summary, maintainer, or category (case-insensitive).
+func filterTextualMatches(idx *SearchIndex, scored []ScoredResult, query string) []ScoredResult {
+	if idx == nil || query == "" {
+		return scored
+	}
+	q := normalizeQuery(query)
+	out := make([]ScoredResult, 0, len(scored))
+	for _, r := range scored {
+		if r.Idx < 0 || r.Idx >= idx.entryCount {
+			continue
+		}
+		if entryMatchesQuery(idx, r.Idx, q) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func entryMatchesQuery(idx *SearchIndex, i int, q string) bool {
+	if strings.Contains(idx.names[i], q) || strings.Contains(idx.ids[i], q) {
+		return true
+	}
+	if strings.Contains(idx.summaries[i], q) || strings.Contains(idx.maintainers[i], q) {
+		return true
+	}
+	for _, cat := range idx.categories[i] {
+		if strings.Contains(strings.ToLower(cat), q) {
+			return true
+		}
+	}
+	return false
 }
 
 // applyMMR applies Maximal Marginal Relevance to diversify results.
