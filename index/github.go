@@ -10,6 +10,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -70,9 +71,11 @@ type GitHubFetchOptions struct {
 // pickBestGitHubAsset chooses the best AppImage asset for automatic updates.
 // Preference order:
 //  1. Exact match of preferredName
-//  2. All AssetPattern tokens present (arch + variant)
-//  3. Architecture-matching assets (current GOARCH)
-//  4. First AppImage asset as last resort
+//  2. Same application base name as preferredName (version may differ) + pattern/arch
+//  3. Pattern / arch only when preferredName is empty
+//
+// When preferredName is set, never returns an AppImage from a different app
+// (prevents "updated bruno but got another binary" on multi-asset releases).
 func pickBestGitHubAsset(assets []*github.ReleaseAsset, preferredName string, pattern []string) *github.ReleaseAsset {
 	var appImages []*github.ReleaseAsset
 	for _, a := range assets {
@@ -87,38 +90,61 @@ func pickBestGitHubAsset(assets []*github.ReleaseAsset, preferredName string, pa
 		return nil
 	}
 
-	// 1. Exact preferred name
-	if preferredName != "" {
+	pref := strings.TrimSpace(preferredName)
+
+	// 1. Exact filename match (case-insensitive)
+	if pref != "" {
 		for _, a := range appImages {
-			if *a.Name == preferredName {
+			if strings.EqualFold(*a.Name, pref) {
 				return a
 			}
 		}
 	}
 
-	// 2. Full pattern match (arch + libc + os tokens from previous install)
-	if len(pattern) > 0 {
+	// Restrict to same application when we know the previous asset name.
+	candidates := appImages
+	if pref != "" {
+		var sameApp []*github.ReleaseAsset
 		for _, a := range appImages {
+			if assetSameApp(*a.Name, pref) {
+				sameApp = append(sameApp, a)
+			}
+		}
+		if len(sameApp) == 0 {
+			// Missing update is better than installing the wrong application.
+			return nil
+		}
+		candidates = sameApp
+	}
+
+	// 2. Full pattern match within same-app candidates
+	if len(pattern) > 0 {
+		for _, a := range candidates {
 			if helpers.MatchAssetPattern(*a.Name, pattern) {
 				return a
 			}
 		}
 	}
 
-	// 3. Same arch tokens as preferred name
-	if preferredName != "" {
-		prefLower := strings.ToLower(preferredName)
-		for _, a := range appImages {
-			nameLower := strings.ToLower(*a.Name)
-			if helpers.HasArch(*a.Name) && shareArchTokens(prefLower, nameLower) {
+	// 3. Same arch family as preferred name
+	if pref != "" {
+		prefLower := strings.ToLower(pref)
+		for _, a := range candidates {
+			if helpers.HasArch(*a.Name) && shareArchTokens(prefLower, strings.ToLower(*a.Name)) {
 				return a
 			}
 		}
+		for _, a := range candidates {
+			if helpers.HasArch(*a.Name) {
+				return a
+			}
+		}
+		return candidates[0]
 	}
 
-	// 4. Architecture filter for current machine
+	// preferredName empty — first-time selection
 	var archMatched []*github.ReleaseAsset
-	for _, a := range appImages {
+	for _, a := range candidates {
 		if helpers.HasArch(*a.Name) {
 			archMatched = append(archMatched, a)
 		}
@@ -126,9 +152,50 @@ func pickBestGitHubAsset(assets []*github.ReleaseAsset, preferredName string, pa
 	if len(archMatched) > 0 {
 		return archMatched[0]
 	}
+	return candidates[0]
+}
 
-	// 5. Fallback: first AppImage
-	return appImages[0]
+// assetSameApp reports whether candidate belongs to the same app as preferred asset name.
+func assetSameApp(candidate, preferred string) bool {
+	cBase := assetAppToken(candidate)
+	pBase := assetAppToken(preferred)
+	if cBase == "" || pBase == "" {
+		return false
+	}
+	if cBase == pBase {
+		return true
+	}
+	if strings.HasPrefix(cBase, pBase) || strings.HasPrefix(pBase, cBase) {
+		minLen := len(cBase)
+		if len(pBase) < minLen {
+			minLen = len(pBase)
+		}
+		return minLen >= 4
+	}
+	return false
+}
+
+func assetAppToken(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	name = strings.TrimSuffix(name, ".appimage")
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	seps := func(r rune) bool {
+		return r == '_' || r == '-' || r == '.' || r == ' '
+	}
+	for _, part := range strings.FieldsFunc(name, seps) {
+		if part == "" || helpers.LooksLikeVersionToken(part) {
+			continue
+		}
+		switch part {
+		case "x86_64", "amd64", "x64", "aarch64", "arm64", "armhf", "i386", "i686",
+			"linux", "windows", "macos", "darwin", "musl", "glibc", "static", "portable":
+			continue
+		}
+		return part
+	}
+	return name
 }
 
 // shareArchTokens returns true if both names contain a common arch token.
@@ -193,6 +260,11 @@ func GitHubFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) 
 
 	asset := pickBestGitHubAsset(release.Assets, opts.PreferredAssetName, pattern)
 	if asset == nil {
+		if opts.PreferredAssetName != "" {
+			return types.InstallResult{}, fmt.Errorf(
+				"no AppImage matching previous asset %q in latest release (refusing to install a different app)",
+				opts.PreferredAssetName)
+		}
 		return types.InstallResult{}, errors.New("no AppImage asset found in latest release")
 	}
 

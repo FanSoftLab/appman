@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/AlecAivazis/survey/v2"
 
@@ -20,6 +22,7 @@ import (
 	"appman/internal/helpers"
 	"appman/search"
 	"appman/tui"
+	"appman/types"
 	"github.com/urfave/cli/v2"
 )
 
@@ -131,7 +134,7 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if len(apps) == 0 {
-		fmt.Printf("%s  No AppImages installed yet.\n   Install one with: %s\n", tui.Blue("ℹ"), tui.Yellow("appman install <appname>"))
+		fmt.Printf("\n%s  No AppImages installed yet.\n   Install one with:  %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman install <appname>"))
 		return nil
 	}
 
@@ -164,9 +167,10 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 		}
 		tbl.AddRow(nameCol, verCol, size, helpers.FormatDisplayTime(app.UpdatedAt))
 	}
+	fmt.Printf("\n%s  Installed AppImages\n", tui.Blue("◆"))
+	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
 	tbl.Render()
-
-	fmt.Printf("\n%s  %d app(s) installed\n", tui.Blue("ℹ"), len(apps))
+	fmt.Printf("\n%s  %d app(s) installed\n\n", tui.Blue("ℹ"), len(apps))
 	return nil
 }
 
@@ -688,5 +692,248 @@ func repairAppImageCliContextWrapper(context *cli.Context) error {
 		fmt.Printf("\n%s  Repaired %d app(s)\n", tui.Green("✓"), len(repaired))
 	}
 
+	return nil
+}
+
+
+// ── Export / Import ─────────────────────────────────────────
+
+// exportManifest is the on-disk format for appman export/import.
+type exportManifest struct {
+	Format     string           `json:"format"`
+	Version    int              `json:"version"`
+	ExportedAt string           `json:"exported_at"`
+	Apps       []exportAppEntry `json:"apps"`
+}
+
+type exportAppEntry struct {
+	Executable string `json:"executable"`
+	Version    string `json:"version,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Slug       string `json:"slug,omitempty"`
+	From       string `json:"from,omitempty"`
+	Integrated bool   `json:"integrated,omitempty"`
+}
+
+func exportAppImageCliContextWrapper(context *cli.Context) error {
+	appmanConfigPath, err := config.GetPath()
+	if err != nil {
+		return fmt.Errorf("get config path: %w", err)
+	}
+	appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	apps, err := appimage.List(*appmanConfig)
+	if err != nil {
+		return fmt.Errorf("list appimages: %w", err)
+	}
+	if len(apps) == 0 {
+		fmt.Printf("\n%s  No AppImages installed — nothing to export.\n\n", tui.Blue("ℹ"))
+		return nil
+	}
+
+	sort.Slice(apps, func(i, j int) bool {
+		return strings.ToLower(apps[i].Executable) < strings.ToLower(apps[j].Executable)
+	})
+
+	manifest := exportManifest{
+		Format:     "appman-export",
+		Version:    1,
+		ExportedAt: time.Now().Format(time.RFC3339),
+		Apps:       make([]exportAppEntry, 0, len(apps)),
+	}
+	for _, app := range apps {
+		e := exportAppEntry{
+			Executable: app.Executable,
+			Version:    app.Version,
+			Source:     app.Source.Identifier,
+			Slug:       app.Source.Meta.Slug,
+			Integrated: app.Integrated,
+		}
+		if app.Source.Identifier == appimage.SourceDirectURL {
+			e.From = app.Source.Meta.URL
+			if e.From == "" {
+				e.From = app.Source.Meta.Slug
+			}
+		}
+		manifest.Apps = append(manifest.Apps, e)
+	}
+
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal export: %w", err)
+	}
+	data = append(data, '\n')
+
+	outPath := context.Args().First()
+	if outPath == "" {
+		outPath = context.String("output")
+	}
+	if outPath == "" || outPath == "-" {
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+
+	if err := os.WriteFile(outPath, data, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", outPath, err)
+	}
+
+	fmt.Printf("\n%s  Exported %s app(s) → %s\n", tui.Green("✓"), tui.Yellow(fmt.Sprintf("%d", len(manifest.Apps))), tui.Blue(outPath))
+	fmt.Printf("   %s  Import:  %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman import "+outPath))
+	return nil
+}
+
+func importAppImageCliContextWrapper(context *cli.Context) error {
+	path := context.Args().First()
+	if path == "" {
+		fmt.Printf("\n%s  File path is required.\n   Example:  %s\n\n",
+			tui.Red("✗"), tui.Yellow("appman import apps.json"))
+		return nil
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+
+	var manifest exportManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if len(manifest.Apps) == 0 {
+		fmt.Printf("\n%s  No apps in export file.\n\n", tui.Yellow("ℹ"))
+		return nil
+	}
+
+	useLatest := context.Bool("latest")
+	yes := context.Bool("yes")
+
+	appmanConfigPath, err := config.GetPath()
+	if err != nil {
+		return fmt.Errorf("get config path: %w", err)
+	}
+	appmanConfig, err := config.NewAppmanConfig(appmanConfigPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	mode := "pinned versions from file"
+	if useLatest {
+		mode = "latest available versions"
+	}
+
+	fmt.Printf("\n%s  Import %s\n", tui.Blue("◆"), tui.Yellow(path))
+	fmt.Printf("   Apps:  %s\n", tui.Green(fmt.Sprintf("%d", len(manifest.Apps))))
+	fmt.Printf("   Mode:  %s\n\n", tui.Yellow(mode))
+
+	if !yes {
+		fmt.Printf("%s  Continue? [y/N] ", tui.Blue("?"))
+		var line string
+		_, _ = fmt.Scanln(&line)
+		line = strings.TrimSpace(strings.ToLower(line))
+		if line != "y" && line != "yes" {
+			fmt.Printf("\n%s  Import cancelled.\n\n", tui.Yellow("ℹ"))
+			return nil
+		}
+		fmt.Println()
+	}
+
+	var ok, skip, fail int
+	for i, entry := range manifest.Apps {
+		name := strings.TrimSpace(entry.Executable)
+		if name == "" {
+			fail++
+			continue
+		}
+
+		fmt.Printf("%s  [%d/%d] %s", tui.Blue("◆"), i+1, len(manifest.Apps), tui.Yellow(name))
+		if entry.Version != "" && !useLatest {
+			fmt.Printf("  %s", tui.Green("("+entry.Version+")"))
+		} else if useLatest {
+			fmt.Printf("  %s", tui.Blue("(latest)"))
+		}
+		fmt.Println()
+
+		// Skip if already installed with same executable
+		installed, _ := appimage.List(*appmanConfig)
+		already := false
+		for _, a := range installed {
+			if strings.EqualFold(a.Executable, name) {
+				already = true
+				break
+			}
+		}
+		if already && !context.Bool("reinstall") {
+			fmt.Printf("   %s  already installed — skip\n\n", tui.Green("✓"))
+			skip++
+			continue
+		}
+
+		opts := types.InstallOptions{
+			Name:        name,
+			Executable:  name,
+			Silent:      context.Bool("silent"),
+			SelectFirst: true,
+		}
+		if !useLatest && entry.Version != "" {
+			opts.Version = entry.Version
+		}
+		if entry.Integrated {
+			opts.ForceIntegrate = true
+		}
+
+		switch entry.Source {
+		case appimage.SourceGitHub:
+			opts.FromGithub = true
+			opts.From = entry.Slug
+			if opts.From == "" {
+				opts.From = entry.From
+			}
+		case appimage.SourceDirectURL:
+			opts.From = entry.From
+			if opts.From == "" {
+				opts.From = entry.Slug
+			}
+		default:
+			// catalog / unknown — install by name from Appman index
+			opts.FromGithub = false
+			opts.From = ""
+		}
+
+		// If GitHub slug missing but source was github, try catalog by name
+		if opts.FromGithub && opts.From == "" {
+			opts.FromGithub = false
+		}
+
+		err := appimage.Install(context.Context, opts, *appmanConfig)
+		if err != nil {
+			// Catalog miss → try as plain name once more without github
+			if opts.FromGithub {
+				fmt.Printf("   %s  GitHub failed, trying catalog…\n", tui.Blue("ℹ"))
+				opts.FromGithub = false
+				opts.From = ""
+				err = appimage.Install(context.Context, opts, *appmanConfig)
+			}
+		}
+		if err != nil {
+			fmt.Printf("   %s  %s\n\n", tui.Red("✗"), err.Error())
+			fail++
+			continue
+		}
+		fmt.Printf("   %s  done\n\n", tui.Green("✓"))
+		ok++
+	}
+
+	fmt.Printf("%s  Import finished\n", tui.Blue("◆"))
+	fmt.Printf("   %s installed  ·  %s skipped  ·  %s failed\n\n",
+		tui.Green(fmt.Sprintf("%d", ok)),
+		tui.Yellow(fmt.Sprintf("%d", skip)),
+		tui.Red(fmt.Sprintf("%d", fail)),
+	)
+	if fail > 0 {
+		return fmt.Errorf("%d app(s) failed to install", fail)
+	}
 	return nil
 }

@@ -55,6 +55,7 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
   - [Daemon](#daemon)
   - [Search](#search)
   - [List Installed Apps](#list-installed-apps)
+  - [Export & Import](#export--import)
   - [Remove Apps](#remove-apps)
 - [Command Reference](#command-reference)
   - [Global Flags](#global-flags)
@@ -64,6 +65,8 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
   - [Upgrade](#upgrade)
   - [Remove](#remove)
   - [List](#list)
+  - [Export](#export)
+  - [Import](#import)
   - [Daemon](#daemon-1)
 - [Versioning](#versioning)
 - [Advanced Usage Examples](#advanced-usage-examples)
@@ -394,6 +397,32 @@ appman upgrade
 |------|-------------|
 | `--no-color` | Disable colored output |
 | `--index` | Show full index paths |
+
+
+### Export
+
+```bash
+appman export [file]
+appman export -o apps.json
+```
+
+Writes a JSON manifest of all installed apps (name, version, source). Use `-` or omit the path to write to stdout.
+
+### Import
+
+```bash
+appman import <file>
+appman import apps.json --latest
+appman import apps.json --yes --reinstall
+```
+
+| Flag | Description |
+|------|-------------|
+| `--latest`, `-l` | Install newest releases instead of versions from the file |
+| `--yes`, `-y` | Skip confirmation |
+| `--reinstall` | Install even if the app is already present |
+| `--silent`, `-q` | Fewer interactive prompts |
+
 
 ### Init
 

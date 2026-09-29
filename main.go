@@ -70,13 +70,12 @@ func handleCLIError(app *cli.App, err error) {
 	logger := logging.GetLogger()
 	errMsg := err.Error()
 
-	// User cancelled — quiet exit
+	// User cancelled (Esc / Ctrl+C in interactive UI) — exit quietly, no leftover text
 	if errors.Is(err, exceptions.ErrInterrupt) ||
 		errors.Is(err, exceptions.ErrUserAborted) ||
 		isUserAbort(errMsg) {
-		fmt.Fprintf(os.Stderr, "%s  Cancelled.\n", tui.Yellow("ℹ"))
 		logger.Debugf("User cancelled: %v", err)
-		os.Exit(130)
+		os.Exit(0)
 	}
 
 	if strings.Contains(errMsg, "flag provided but not defined") {
@@ -153,6 +152,8 @@ func buildCommands() []*cli.Command {
 		buildUpgradeCommand(),
 		buildRemoveCommand(),
 		buildListCommand(),
+		buildExportCommand(),
+		buildImportCommand(),
 		buildInfoCommand(),
 		buildHistoryCommand(),
 		buildRepairCommand(),
@@ -367,6 +368,65 @@ EXAMPLES:
    appman list --no-color`,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "no-color", Usage: "Plain text output without colors"},
+		},
+	}
+}
+
+
+func buildExportCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "export",
+		Usage:     "Export the list of installed AppImages to a JSON file",
+		Action:    exportAppImageCliContextWrapper,
+		ArgsUsage: "[file]",
+		Description: `Export all installed AppImages to a portable JSON manifest.
+
+The file records each app name, version, and source (catalog / GitHub / URL)
+so it can be re-imported on another machine with "appman import".
+
+OUTPUT
+   appman export                 Write JSON to stdout
+   appman export apps.json       Write to apps.json
+   appman export -o apps.json    Same via --output
+
+EXAMPLES:
+   appman export > my-apps.json
+   appman export ~/appman-apps.json
+   appman export -o backup.json`,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "output", Aliases: []string{"o"}, Usage: "Output file path (default: stdout)"},
+		},
+	}
+}
+
+func buildImportCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "import",
+		Usage:     "Install AppImages from an export JSON file",
+		Action:    importAppImageCliContextWrapper,
+		ArgsUsage: "<file>",
+		Description: `Install apps listed in a JSON file produced by "appman export".
+
+VERSION MODE
+   default          Prefer versions recorded in the export file when possible
+   --latest, -l     Always install the newest available release
+                    (even if the export lists an older version)
+
+BEHAVIOUR
+   Already installed apps are skipped unless --reinstall is set.
+   Use --yes to skip the confirmation prompt (automation / scripts).
+   Use --silent for non-interactive install prompts where supported.
+
+EXAMPLES:
+   appman import apps.json
+   appman import apps.json --latest
+   appman import apps.json --latest --yes
+   appman import apps.json --reinstall`,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "latest", Aliases: []string{"l"}, Usage: "Install latest versions instead of pinned ones from the file"},
+			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Skip confirmation prompt"},
+			&cli.BoolFlag{Name: "reinstall", Usage: "Reinstall even if the app is already present"},
+			&cli.BoolFlag{Name: "silent", Aliases: []string{"q"}, Usage: "Reduce interactive prompts during install"},
 		},
 	}
 }

@@ -893,10 +893,42 @@ func handleFallbackUpdate(ctx context.Context, options types.Options, cfg config
 		return app, exceptions.ErrUpToDate
 	}
 
+	// Refuse to install an asset that clearly belongs to a different application.
+	if latestAsset.Name != "" && app.Executable != "" {
+		if !assetBelongsToExecutable(latestAsset.Name, app.Executable) {
+			return app, fmt.Errorf(
+				"update for %s selected asset %q which does not match this app — aborted",
+				app.Executable, latestAsset.Name)
+		}
+	}
+
 	// Update the install options with the latest asset info
 	installOptions := buildInstallOptionsFromAsset(app, options, latestAsset, latestVersion)
 
 	return funcToApply(installOptions, cfg, app)
+}
+
+// assetBelongsToExecutable reports whether an asset filename is for this executable.
+func assetBelongsToExecutable(assetName, executable string) bool {
+	a := strings.ToLower(strings.TrimSpace(assetName))
+	e := strings.ToLower(strings.TrimSpace(executable))
+	if a == "" || e == "" {
+		return true
+	}
+	a = strings.TrimSuffix(a, ".appimage")
+	// Direct containment of executable name (common: bruno_1.2.3_x86_64.AppImage)
+	if strings.Contains(a, e) {
+		return true
+	}
+	// Leading token match
+	seps := func(r rune) bool { return r == '_' || r == '-' || r == '.' || r == ' ' }
+	parts := strings.FieldsFunc(a, seps)
+	if len(parts) > 0 && (parts[0] == e || strings.HasPrefix(parts[0], e) || strings.HasPrefix(e, parts[0])) {
+		if len(parts[0]) >= 4 || parts[0] == e {
+			return true
+		}
+	}
+	return false
 }
 
 func buildInstallOptions(app *AppImage, options types.Options, fromGithub bool) types.InstallOptions {
@@ -942,9 +974,14 @@ func checkGitHubForNewerVersion(ctx context.Context, app *AppImage, options type
 		return nil, "", nil
 	}
 
+	preferred := app.Source.Meta.AssetName
+	if preferred == "" {
+		// Use executable name so we never pick a sibling AppImage from the same repo.
+		preferred = app.Executable + ".AppImage"
+	}
 	result, err := index.GitHubFetchLatestReleaseOpts(ctx, index.GitHubFetchOptions{
 		Slug:               slug,
-		PreferredAssetName: app.Source.Meta.AssetName,
+		PreferredAssetName: preferred,
 		AssetPattern:       app.Source.Meta.AssetPattern,
 		AllowPrerelease:    options.AllowPrerelease,
 	})
@@ -1060,9 +1097,13 @@ func handleAppImageUpdate(_ context.Context, _ types.Options, config config.Stor
 	}
 
 	fmt.Print("\n")
-
 	app.Filepath = newFileName
 	app.UpdatedAt = helpers.NowRFC3339()
+
+	// Keep ~/.local/bin/<executable> pointing at the updated file (zsync may write a new path).
+	if err := createBinSymlink(types.InstallOptions{Executable: app.Executable}, config, newFileName); err != nil {
+		logger.Warnf("Failed to refresh bin symlink after zsync: %v", err)
+	}
 
 	// Get new file size
 	fileInfo, _ := os.Stat(app.Filepath)

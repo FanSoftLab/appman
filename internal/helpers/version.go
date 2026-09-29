@@ -207,3 +207,24 @@ func MatchAssetPattern(name string, pattern []string) bool {
 	}
 	return true
 }
+
+// LooksLikeVersionToken reports whether s looks like a version segment (1.2.3, v4, 20240101).
+func LooksLikeVersionToken(s string) bool {
+	s = strings.TrimSpace(strings.ToLower(s))
+	s = strings.TrimPrefix(s, "v")
+	if s == "" {
+		return false
+	}
+	if semverCore.MatchString(s) || semverCore.MatchString("v"+s) {
+		return true
+	}
+	// pure digits date-like or build number
+	allDigit := true
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			allDigit = false
+			break
+		}
+	}
+	return allDigit && len(s) >= 1
+}

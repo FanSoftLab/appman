@@ -444,6 +444,8 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		b.WriteString(" move")
 		b.WriteString("  ·  ")
 		b.WriteString(tui.Yellow("Tab"))
+		b.WriteString("/")
+		b.WriteString(tui.Yellow("F3"))
 		b.WriteString(" install")
 		b.WriteString("  ·  ")
 		b.WriteString(tui.Yellow("Esc"))
@@ -474,50 +476,15 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		}
 		key := buf[:n]
 
-		if len(key) >= 3 && key[0] == 27 && key[1] == 91 {
-			switch key[2] {
-			case 65: // Up — only move cursor, do not re-search
-				if selectedIdx > 0 {
-					selectedIdx--
-					render()
-				}
-			case 66: // Down
-				if selectedIdx < len(results)-1 {
-					selectedIdx++
-					render()
-				}
-			case 53: // PgUp (may be followed by ~)
-				_, _, listHeight := layout(termSize())
-				selectedIdx -= listHeight
-				if selectedIdx < 0 {
-					selectedIdx = 0
-				}
-				render()
-			case 54: // PgDn
-				_, _, listHeight := layout(termSize())
-				selectedIdx += listHeight
-				if selectedIdx >= len(results) {
-					selectedIdx = len(results) - 1
-				}
-				if selectedIdx < 0 {
-					selectedIdx = 0
-				}
-				render()
-			}
-			continue
-		}
-
-		switch key[0] {
-		case 9: // Tab → install selected (does not conflict with typing the query)
+		// Helper: run install for current selection, then return to search UI.
+		doInstall := func() {
 			if selectedIdx < 0 || selectedIdx >= len(results) {
-				continue
+				return
 			}
 			app := *results[selectedIdx].Entry
 			if isAppInstalled(app, installedSet) {
-				// Already installed — stay on list; status is in the right panel
-				continue
+				return
 			}
-			// Leave raw mode so survey prompts work (confirm / cancel).
 			fmt.Print(showCursor)
 			term.Restore(fd, oldState)
 			fmt.Print(clear)
@@ -532,18 +499,80 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 				}
 			}
 
-			// Always return to interactive search (after install or cancel).
-			oldState, err = term.MakeRaw(fd)
-			if err != nil {
-				return fmt.Errorf("failed to set raw mode: %w", err)
+			var errRaw error
+			oldState, errRaw = term.MakeRaw(fd)
+			if errRaw != nil {
+				err = errRaw
+				return
 			}
 			fmt.Print(hideCursor)
 			render()
-		case 13, 10: // Enter — ignored (use Tab to install; details only on the right)
+		}
+
+		// Escape / CSI sequences (arrows, PgUp/Dn, F3)
+		if len(key) >= 3 && key[0] == 27 {
+			// SS3: ESC O R = F3
+			if key[1] == 79 && key[2] == 82 {
+				doInstall()
+				if err != nil {
+					return fmt.Errorf("failed to set raw mode: %w", err)
+				}
+				continue
+			}
+			// CSI: ESC [ ...
+			if key[1] == 91 {
+				switch key[2] {
+				case 65: // Up
+					if selectedIdx > 0 {
+						selectedIdx--
+						render()
+					}
+				case 66: // Down
+					if selectedIdx < len(results)-1 {
+						selectedIdx++
+						render()
+					}
+				case 53: // PgUp
+					_, _, listHeight := layout(termSize())
+					selectedIdx -= listHeight
+					if selectedIdx < 0 {
+						selectedIdx = 0
+					}
+					render()
+				case 54: // PgDn
+					_, _, listHeight := layout(termSize())
+					selectedIdx += listHeight
+					if selectedIdx >= len(results) {
+						selectedIdx = len(results) - 1
+					}
+					if selectedIdx < 0 {
+						selectedIdx = 0
+					}
+					render()
+				case 49: // ESC [ 1 3 ~ = F3 (xterm)
+					if len(key) >= 5 && key[3] == 51 && key[4] == 126 {
+						doInstall()
+						if err != nil {
+							return fmt.Errorf("failed to set raw mode: %w", err)
+						}
+					}
+				}
+				continue
+			}
+		}
+
+		switch key[0] {
+		case 9: // Tab → install selected
+			doInstall()
+			if err != nil {
+				return fmt.Errorf("failed to set raw mode: %w", err)
+			}
+		case 13, 10: // Enter — ignored (use Tab / F3 to install)
 			continue
-		case 27: // Esc
-			fmt.Print(showCursor)
+		case 27: // Esc — clear TUI so shell prompt is clean
 			fmt.Print(clear)
+			fmt.Print(showCursor)
+			term.Restore(fd, oldState)
 			return exceptions.ErrUserAborted
 		case 127, 8: // Backspace
 			if len(query) > 0 {
@@ -552,9 +581,10 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 				refreshSearch()
 				render()
 			}
-		case 3: // Ctrl+C
-			fmt.Print(showCursor)
+		case 3: // Ctrl+C — clear TUI so shell prompt is clean
 			fmt.Print(clear)
+			fmt.Print(showCursor)
+			term.Restore(fd, oldState)
 			return exceptions.ErrInterrupt
 		default:
 			// UTF-8 / Cyrillic / any printable Unicode (raw mode may deliver multi-byte)
@@ -656,7 +686,7 @@ func formatPreviewPanel(app types.AppmanIndex, col int, installedSet map[string]
 	if isInstalled {
 		b.WriteString("✓ already installed")
 	} else {
-		b.WriteString("Tab · install")
+		b.WriteString("Tab/F3 · install")
 	}
 	return b.String()
 }
@@ -826,13 +856,14 @@ func installToken(app types.AppmanIndex) string {
 }
 
 
-// installCatalogApp installs an app from the catalog by its install token.
+// installCatalogApp installs an app discovered in search.
+// Tries the Appman catalog first; if core.json is missing/empty, falls back to
+// a GitHub link from the catalog entry (same as: appman install --github -f owner/repo).
 func installCatalogApp(mirror string, app types.AppmanIndex) error {
 	token := installToken(app)
 	if token == "" {
 		return fmt.Errorf("cannot determine install name for %s", app.Name)
 	}
-	// Refuse if already installed
 	if isAppInstalled(app, getInstalledExecutables()) {
 		fmt.Printf("%s  %s is already installed\n", tui.Green("✓"), tui.Yellow(token))
 		return nil
@@ -847,14 +878,73 @@ func installCatalogApp(mirror string, app types.AppmanIndex) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	fmt.Printf("\n%s  Install %s\n\n", tui.Blue("◆"), tui.Yellow(token))
+
+	// 1) Catalog install (appman index / core.json)
 	opts := types.InstallOptions{
+		Name:        token,
 		Executable:  token,
 		Silent:      false,
 		SelectFirst: false,
 	}
-	fmt.Printf("\n%s  Install %s\n\n", tui.Blue("◆"), tui.Yellow(token))
+	err = appimage.Install(context.Background(), opts, *cfg)
+	if err == nil {
+		return nil
+	}
+
+	// 2) Fallback: GitHub from catalog links
+	gh := githubSlugFromApp(app)
+	if gh == "" {
+		return err
+	}
+	// Only fall back for catalog-empty / no-candidate style failures
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "does not provide any candidate") &&
+		!strings.Contains(msg, "no source") &&
+		!strings.Contains(msg, "not found") &&
+		!strings.Contains(msg, "404") {
+		return err
+	}
+
+	fmt.Printf("%s  Catalog has no install candidate — trying GitHub %s\n\n",
+		tui.Blue("ℹ"), tui.Yellow(gh))
+
+	opts = types.InstallOptions{
+		Name:        token,
+		Executable:  token,
+		FromGithub:  true,
+		From:        gh,
+		Silent:      false,
+		SelectFirst: false,
+	}
 	return appimage.Install(context.Background(), opts, *cfg)
 }
+
+// githubSlugFromApp returns "owner/repo" from catalog links, if present.
+func githubSlugFromApp(app types.AppmanIndex) string {
+	for _, l := range app.Links {
+		typ := strings.ToLower(strings.TrimSpace(l.Type))
+		url := strings.TrimSpace(l.URL)
+		if url == "" {
+			continue
+		}
+		if typ == "github" || strings.Contains(strings.ToLower(url), "github.com/") {
+			url = strings.TrimPrefix(url, "https://github.com/")
+			url = strings.TrimPrefix(url, "http://github.com/")
+			url = strings.Trim(url, "/")
+			parts := strings.Split(url, "/")
+			if len(parts) >= 2 {
+				return parts[0] + "/" + parts[1]
+			}
+			// already owner/repo
+			if strings.Count(url, "/") == 1 {
+				return url
+			}
+		}
+	}
+	return ""
+}
+
 
 // promptInstallIfWanted asks the user whether to install now (TTY only).
 func promptInstallIfWanted(mirror string, app types.AppmanIndex) error {

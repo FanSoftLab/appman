@@ -8,6 +8,7 @@
 package index
 
 import (
+	"strings"
 	"context"
 	"errors"
 	"fmt"
@@ -86,6 +87,12 @@ func fetchReleaseData(ctx context.Context, targetURL string) ([]byte, error) {
 
 func parseReleaseData(body []byte) (*types.AppmanReleases, error) {
 	appmanReleases := &types.AppmanReleases{}
+
+	// Mirror sometimes returns the JSON literal false when core.json is missing.
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" || trimmed == "false" || trimmed == "null" {
+		return nil, errors.New("this app does not provide any candidate for installation")
+	}
 
 	owner, err := jsonparser.GetString(body, "owner")
 	if err != nil {
