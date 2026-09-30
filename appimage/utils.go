@@ -979,6 +979,7 @@ func checkGitHubForNewerVersion(ctx context.Context, app *AppImage, options type
 		// Use executable name so we never pick a sibling AppImage from the same repo.
 		preferred = app.Executable + ".AppImage"
 	}
+	logger.Debugf("Checking GitHub releases for %s (%s)", app.Executable, slug)
 	result, err := index.GitHubFetchLatestReleaseOpts(ctx, index.GitHubFetchOptions{
 		Slug:               slug,
 		PreferredAssetName: preferred,

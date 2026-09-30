@@ -9,16 +9,39 @@ package index
 
 import (
 	"context"
+	"net/http"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"appman/config"
 	"appman/internal/helpers"
 	"appman/types"
 	"github.com/google/go-github/v31/github"
 )
+
+
+// githubHTTPTimeout is the max time for a single GitHub API call.
+// Large repos (FreeCAD, etc.) can return huge release payloads — never hang forever.
+const githubHTTPTimeout = 20 * time.Second
+
+// newGitHubClient returns a go-github client with a bounded HTTP timeout.
+func newGitHubClient() *github.Client {
+	return github.NewClient(&http.Client{Timeout: githubHTTPTimeout})
+}
+
+// withGitHubTimeout ensures the context has a deadline for GitHub API work.
+func withGitHubTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, githubHTTPTimeout)
+}
 
 func getRelease(releases []*github.RepositoryRelease, tag string) *github.RepositoryRelease {
 	for i := range releases {
@@ -219,37 +242,57 @@ func GitHubFetchLatestRelease(ctx context.Context, slug, preferredAssetName stri
 }
 
 // GitHubFetchLatestReleaseOpts is the full-control variant used by the updater.
+// Uses GetLatestRelease (one small API call) first — avoids hanging on huge repos
+// like FreeCAD that have hundreds of tags/releases.
 func GitHubFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (types.InstallResult, error) {
 	owner, repo, err := parseGitHubSlug(opts.Slug)
 	if err != nil {
 		return types.InstallResult{}, err
 	}
 
-	client := github.NewClient(nil)
+	ctx, cancel := withGitHubTimeout(ctx)
+	defer cancel()
+
+	client := newGitHubClient()
 	logger.Debugf("Fetching latest release from %s/%s (prerelease=%v)", owner, repo, opts.AllowPrerelease)
 
-	releases, _, err := client.Repositories.ListReleases(ctx, owner, repo, &github.ListOptions{PerPage: 20})
-	if err != nil {
-		return types.InstallResult{}, err
-	}
-	if len(releases) == 0 {
-		return types.InstallResult{}, errors.New("no release found")
+	var release *github.RepositoryRelease
+
+	if !opts.AllowPrerelease {
+		// Fast path: single request for the latest stable GitHub Release.
+		rel, resp, err := client.Repositories.GetLatestRelease(ctx, owner, repo)
+		if err == nil && rel != nil {
+			release = rel
+		} else if resp != nil && resp.StatusCode == http.StatusNotFound {
+			// Repo has no formal "latest" release — fall through to list
+			logger.Debugf("GetLatestRelease 404 for %s/%s, trying ListReleases", owner, repo)
+		} else if err != nil {
+			// Network / rate limit — still try short list before failing
+			logger.Debugf("GetLatestRelease failed for %s/%s: %v", owner, repo, err)
+		}
 	}
 
-	// Prefer first non-prerelease unless AllowPrerelease is set
-	var release *github.RepositoryRelease
-	if opts.AllowPrerelease {
-		release = releases[0]
-	} else {
-		for _, r := range releases {
-			if r.Prerelease != nil && !*r.Prerelease {
-				release = r
-				break
-			}
+	if release == nil {
+		// Small page only — never pull the entire release history of large projects.
+		releases, _, err := client.Repositories.ListReleases(ctx, owner, repo, &github.ListOptions{PerPage: 10})
+		if err != nil {
+			return types.InstallResult{}, fmt.Errorf("github list releases: %w", err)
 		}
-		if release == nil {
-			// No stable release — do not silently take prerelease
-			return types.InstallResult{}, errors.New("no stable release found (use --pre to allow prereleases)")
+		if len(releases) == 0 {
+			return types.InstallResult{}, errors.New("no release found")
+		}
+		if opts.AllowPrerelease {
+			release = releases[0]
+		} else {
+			for _, r := range releases {
+				if r.Prerelease != nil && !*r.Prerelease {
+					release = r
+					break
+				}
+			}
+			if release == nil {
+				return types.InstallResult{}, errors.New("no stable release found (use --pre to allow prereleases)")
+			}
 		}
 	}
 
@@ -315,7 +358,7 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 	logger.Debugf("Creating github client")
 
-	client := github.NewClient(nil)
+	client := newGitHubClient()
 
 	owner, repo, err := parseGitHubSlug(options.From)
 	if err != nil {
@@ -323,7 +366,10 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 	}
 	logger.Debugf("Fetching releases from %s/%s", owner, repo)
 
-	releases, _, err := client.Repositories.ListReleases(ctx, owner, repo, &github.ListOptions{})
+	ctx, cancel := withGitHubTimeout(ctx)
+	defer cancel()
+
+	releases, _, err := client.Repositories.ListReleases(ctx, owner, repo, &github.ListOptions{PerPage: 30})
 	if err != nil {
 		return types.InstallResult{}, err
 	}
