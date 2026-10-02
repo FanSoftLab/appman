@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"appman/exceptions"
@@ -23,29 +24,54 @@ func installAppImageOptionsFromCLIContext(context *cli.Context) (types.InstallOp
 		return types.InstallOptions{}, exceptions.ErrGitHubFromFlagMissing
 	}
 
-	// use the repo name as appName
-	if context.Bool("github") && appName == "" {
-		fromSplit := strings.Split(from, "/")
-		appName = fromSplit[len(fromSplit)-1]
-	}
-
-	if context.String("executable") == "" {
-		logging.Logger.Debugf("Fallback executable name to appName, %s", context.Args().First())
-
-		executable = appName
-	}
-
-	// get the second argument if provided, and if --from is not passed, to make the command line
-	// interface more intuitive (originally suggested by @eadmaster at https://appman/issues/31)
+	// Second positional arg as path/URL when --from is not set
 	fromFileAutomatic := context.Args().Get(1)
 	if from == "" && fromFileAutomatic != "" {
 		from = fromFileAutomatic
 	}
 
+	// GitHub: default app name to repo name
+	if context.Bool("github") && appName == "" && from != "" {
+		fromSplit := strings.Split(strings.Trim(from, "/"), "/")
+		appName = fromSplit[len(fromSplit)-1]
+	}
+
+	// Direct URL / local file: derive name from basename when not provided
+	if !context.Bool("github") && from != "" && appName == "" && executable == "" {
+		base := from
+		if i := strings.Index(base, "?"); i >= 0 {
+			base = base[:i]
+		}
+		base = path.Base(strings.TrimPrefix(base, "file://"))
+		base = strings.TrimSuffix(base, ".AppImage")
+		base = strings.TrimSuffix(base, ".appimage")
+		if base != "" && base != "." {
+			appName = base
+		}
+	}
+
+	if executable == "" {
+		logging.Logger.Debugf("Fallback executable name to appName, %s", appName)
+		executable = appName
+	}
+	if appName == "" {
+		appName = executable
+	}
+
+	executable = strings.TrimSpace(executable)
+	appName = strings.TrimSpace(appName)
+
+	if from == "" && appName == "" {
+		return types.InstallOptions{}, fmt.Errorf("app name or --from URL is required")
+	}
+	if from != "" && executable == "" {
+		return types.InstallOptions{}, fmt.Errorf("could not determine app name — use: appman install --from <url> --executable <appname>")
+	}
+
 	app := types.InstallOptions{
 		Name:                   appName,
 		From:                   from,
-		Executable:             strings.Trim(executable, " "),
+		Executable:             executable,
 		FromGithub:             context.Bool("github"),
 		RemovePreviousVersions: false,
 		UpdateInplace:          context.Bool("update"),

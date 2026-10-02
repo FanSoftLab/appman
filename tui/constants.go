@@ -25,6 +25,8 @@ func AppHelpTemplate() string {
    upgrade         Update all installed AppImages
    remove          Uninstall an AppImage and its integration files
    list            List installed AppImages
+   export          Export installed apps to a JSON file
+   import          Install apps from an export JSON file
    info            Show detailed metadata for one app
    history, hist   Install/update history (all apps or one app)
    search          Search the AppImage catalog
@@ -40,13 +42,13 @@ func AppHelpTemplate() string {
 
 %s
    1) From the AppImage catalog (by name):
-        appman install firefox
-        appman install firefox --silent --select-first
+        appman install <appname>
+        appman install <appname> --silent --select-first
 
    2) From GitHub Releases (owner/repo):
-        appman install --github --from <owner>/<repo> firefox
-        appman install --github --from <owner>/<repo> --executable firefox
-        appman install --github --from <owner>/<repo> firefox --select-first --silent
+        appman install --github --from <owner>/<repo> <appname>
+        appman install --github --from <owner>/<repo> --executable <appname>
+        appman install --github --from <owner>/<repo> <appname> --select-first --silent
 
       Flags:
         --github              Treat --from as GitHub owner/repo
@@ -58,9 +60,18 @@ func AppHelpTemplate() string {
         --no-filter           Show AppImages for all CPU architectures
         --update, -u          Allow reinstall if already installed
 
-   3) From a direct URL or local file:
-        appman install --from https://example.com/Firefox.AppImage --executable firefox
-        appman install --from ./Firefox-x86_64.AppImage --executable firefox
+   3) From a direct URL, local path, or file:// URI:
+        appman install --from <url>
+        appman install --from <url> --executable <appname>
+        appman install --from <path-to.AppImage>
+        appman install --from <path-to.AppImage> --executable <appname>
+        appman install --from file:///path/to/App.AppImage --executable <appname>
+
+      Notes:
+        • https:// and http:// URLs download the AppImage
+        • Relative or absolute local paths are accepted (auto file://)
+        • file:///absolute/path.AppImage is supported explicitly
+        • If --executable / <appname> is omitted, the name is taken from the file basename
 
 %s
    appman update <appname>         Update one app (name required)
@@ -70,6 +81,9 @@ func AppHelpTemplate() string {
 
 %s
    appman list
+   appman export [file]
+   appman import <file>
+   appman import <file> --latest
    appman info <appname>
    appman history
    appman history <appname>
@@ -88,10 +102,14 @@ func AppHelpTemplate() string {
 
 %s
    Catalog name:   appman install <appname>
-   GitHub:         appman install --github --from <owner>/<repo> firefox
-   Direct URL:     appman install --from <url> --executable firefox
+   GitHub:         appman install --github --from <owner>/<repo> <appname>
+   Direct URL:     appman install --from <url> [--executable <appname>]
+   Local file:     appman install --from <path-to.AppImage> [--executable <appname>]
+   file:// URI:    appman install --from file:///path/to/App.AppImage
    Update one:     appman update <appname>
    Update all:     appman upgrade
+   Export list:    appman export apps.json
+   Import list:    appman import apps.json [--latest]
    Command help:   appman <command> --help
 `,
 		Blue("appman"), "{{.Usage}}",

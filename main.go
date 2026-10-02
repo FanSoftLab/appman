@@ -193,27 +193,35 @@ by name.
 SOURCES
    Catalog (default)
       Look up the app by name in the AppImage catalog.
-         appman install firefox
+         appman install <appname>
 
    GitHub Releases
       Fetch AppImage assets from a GitHub repository.
-         appman install --github --from <owner>/<repo> firefox
+         appman install --github --from <owner>/<repo> <appname>
 
       <owner>/<repo>  — repository that publishes .AppImage assets
-      firefox         — local binary name (optional; defaults to the repo name)
+      <appname>         — local binary name (optional; defaults to the repo name)
 
       Examples:
-         appman install --github --from <owner>/<repo> firefox
-         appman install --github --from <owner>/<repo> firefox --select-first --silent
-         appman install --github --from <owner>/<repo> --executable firefox
+         appman install --github --from <owner>/<repo> <appname>
+         appman install --github --from <owner>/<repo> <appname> --select-first --silent
+         appman install --github --from <owner>/<repo> --executable <appname>
 
-   Direct URL or local file
-         appman install --from https://example.com/Firefox.AppImage --executable firefox
-         appman install --from ./Firefox-x86_64.AppImage --executable firefox
+   Direct URL, local path, or file:// URI
+         appman install --from <url>
+         appman install --from <url> --executable <appname>
+         appman install --from <path-to.AppImage>
+         appman install --from <path-to.AppImage> --executable <appname>
+         appman install --from file:///path/to/App.AppImage --executable <appname>
+
+      • http(s) URL — download AppImage
+      • local path — relative or absolute (converted to file:// automatically)
+      • file:///… — explicit URI form
+      • without --executable / <appname>, the name is derived from the file basename
 
 OPTIONS (common)
    --github              Use --from as GitHub owner/repo
-   --from VALUE          GitHub slug, https URL, or local path
+   --from VALUE          GitHub slug, https URL, local path, or file:// URI
    --executable NAME     Binary name in ~/.local/bin (default: app name)
    --select-first        Auto-pick latest release / first matching asset
    --silent, -q          No interactive questions (scripts/CI)
@@ -226,7 +234,7 @@ WHAT GETS CREATED
    • Icon + .desktop entry (if integrate=yes, or you answer yes when asked)`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Binary name in ~/.local/bin (default: app name)"},
-			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo (with --github), https URL, or local .AppImage path"},
+			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo (with --github), https URL, local path, or file:// URI"},
 			&cli.BoolFlag{Name: "github", Usage: "Treat --from as a GitHub owner/repo slug"},
 			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release and matching AppImage asset"},
 			&cli.BoolFlag{Name: "update", Aliases: []string{"u"}, Usage: "Allow reinstall if already installed"},
@@ -356,8 +364,8 @@ Removes the AppImage binary, icon, .desktop entry, index metadata,
 and the symlink in ~/.local/bin.
 
 EXAMPLES:
-   appman remove firefox
-   appman remove firefox`,
+   appman remove <appname>
+   appman remove <appname>`,
 	}
 }
 
@@ -449,8 +457,8 @@ Shows version, size, install/update dates, file paths, source
 (catalog / GitHub / URL), and update history when available.
 
 EXAMPLES:
-   appman info firefox
-   appman info firefox`,
+   appman info <appname>
+   appman info <appname>`,
 	}
 }
 
@@ -469,8 +477,8 @@ History is stored in each app's index file and is deleted when the app is remove
 
 EXAMPLES:
    appman history
-   appman history firefox
-   appman hist firefox`,
+   appman history <appname>
+   appman hist <appname>`,
 	}
 }
 
@@ -492,8 +500,8 @@ With --github --from owner/repo, forces the GitHub source for that app.
 
 EXAMPLES:
    appman repair
-   appman repair firefox
-   appman repair firefox --github --from <owner>/<repo>`,
+   appman repair <appname>
+   appman repair <appname> --github --from <owner>/<repo>`,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "github", Usage: "Set source to GitHub (requires --from owner/repo)"},
 			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo slug or catalog name to store as source"},

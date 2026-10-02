@@ -6,6 +6,7 @@ package types
 import (
 	"errors"
 	"path"
+	"strings"
 )
 
 // AppmanDlAsset represents a downloadable AppImage asset from a release.
@@ -16,9 +17,31 @@ type AppmanDlAsset struct {
 	Size     string `json:"size"`
 }
 
-// GetBaseName returns the base filename of the asset (without directory path).
+// GetBaseName returns the base filename used when storing the AppImage.
+// Prefer the download URL basename (correct for direct URL installs); fall back to Name.
 func (asset AppmanDlAsset) GetBaseName() string {
-	return path.Base(asset.Name)
+	if asset.Download != "" {
+		u := asset.Download
+		if i := strings.Index(u, "?"); i >= 0 {
+			u = u[:i]
+		}
+		u = strings.TrimPrefix(u, "file://")
+		b := path.Base(u)
+		if b != "" && b != "." && b != "/" && b != ".." {
+			return b
+		}
+	}
+	if asset.Name != "" {
+		b := path.Base(asset.Name)
+		if b != "" && b != "." {
+			// Ensure .AppImage suffix for bare executable names
+			if !strings.HasSuffix(strings.ToLower(b), ".appimage") {
+				return b + ".AppImage"
+			}
+			return b
+		}
+	}
+	return "download.AppImage"
 }
 
 // AppmanIndex represents an entry in the Appman AppImage catalog index (index.min.json).

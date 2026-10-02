@@ -40,7 +40,7 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 
 ![Appman Installing Firefox](assets/zap-firefox-install.gif)
 
-*Installing Firefox with `appman install firefox`*
+*Installing Firefox with `appman install <appname>`*
 
 ## Table of Contents
 
@@ -170,21 +170,29 @@ appman install --github --from usebruno/bruno bruno --select-first --silent
 | `--select-first` | Auto-pick latest release and best matching asset |
 | `--silent` / `-q` | No interactive questions |
 
-**Install from direct URL:**
+**Install from a direct URL:**
 ```bash
-appman install --from https://f.sed.lol/wow.AppImage wow
+appman install --from https://example.com/App-x86_64.AppImage
+appman install --from https://example.com/App-x86_64.AppImage --executable <appname>
 ```
+Without `--executable` / `<appname>`, the local name is taken from the file basename.
 
-**Integrate a locally downloaded AppImage:**
+**Install from a local path** (already downloaded AppImage):
 ```bash
-appman install libresprite ~/Downloads/Libresprite-x86_64.AppImage
+appman install --from ./App-x86_64.AppImage
+appman install --from /home/user/Downloads/App-x86_64.AppImage --executable <appname>
+appman install --from ~/Downloads/App-x86_64.AppImage --executable <appname>
 ```
+Relative and absolute paths are accepted; appman converts them to `file://` internally.
 
-**Using the `file://` protocol:**
+**Using the `file://` protocol explicitly:**
 ```bash
-appman install --from file:///home/username/Downloads/My_Super_Cool-x86_64.AppImage name_of_the_app_here
+appman install --from file:///path/to/App.AppImage
+appman install --from file:///path/to/App.AppImage --executable <appname>
 ```
-Here, `name_of_the_app_here` specifies the name of the application. This name will be used as a unique identification of the AppImage by appman in its internal database.
+Use an absolute path after `file://` (three slashes: `file://` + `/path/...`).
+
+`<appname>` / `--executable` is the unique name in appman’s index and the symlink in `~/.local/bin`.
 
 **Install specific version:**
 ```bash
@@ -306,15 +314,46 @@ Without colored output:
 appman list --no-color
 ```
 
+### Export & Import
+
+Export the list of installed AppImages to a portable JSON file and restore them later (or on another machine).
+
+```bash
+# Export all installed apps
+appman export apps.json
+appman export -o ~/appman-apps.json
+appman export > my-apps.json          # stdout
+
+# Import — prefer versions recorded in the file (pinned when possible)
+appman import apps.json
+
+# Import — always install the newest available release
+appman import apps.json --latest
+
+# Non-interactive (scripts / CI)
+appman import apps.json --latest --yes
+appman import apps.json --reinstall --yes
+```
+
+| Flag | Description |
+|------|-------------|
+| *(default)* | Prefer **pinned versions** from the export file |
+| `--latest`, `-l` | Install newest releases even if the file lists an older version |
+| `--yes`, `-y` | Skip confirmation prompt |
+| `--reinstall` | Install even if the app is already present |
+| `--silent`, `-q` | Fewer interactive prompts |
+
+Already-installed apps are skipped unless `--reinstall` is set. The export includes name, version, source (catalog / GitHub / URL), and integration preference.
+
 ### Remove Apps
 
 ```bash
-appman remove firefox
+appman remove <appname>
 ```
 
 Remove multiple apps:
 ```bash
-appman remove firefox element zoom
+appman remove <appname> element zoom
 ```
 
 ### Updating appman itself
@@ -337,7 +376,7 @@ Run `appman --help` or `appman <command> --help` for detailed usage.
 
 | Flag | Alias | Description |
 |------|-------|-------------|
-| `--from` | | Repository slug or direct URL to AppImage |
+| `--from` | | GitHub slug, https URL, local path, or `file://` URI |
 | `--github` | | Use `--from` as GitHub repository slug |
 | `--executable` | | Name of the executable |
 | `--select-first` | | Disable prompts, select first option |
@@ -405,7 +444,27 @@ appman export -o apps.json
 appman export > my-apps.json
 ```
 
-Writes a JSON manifest of all installed apps (name, version, source, GitHub slug / URL, integration flag). Omit the path or use `-` to write to stdout.
+Writes a JSON manifest of all installed apps. Omit the path or use `-` to write to stdout.
+
+Fields per app: `executable`, `version`, `source`, `slug` / `from`, `integrated`.
+
+Example:
+```json
+{
+  "format": "appman-export",
+  "version": 1,
+  "exported_at": "2026-10-01T12:00:00Z",
+  "apps": [
+    {
+      "executable": "bruno",
+      "version": "v4.2.0",
+      "source": "git.github",
+      "slug": "usebruno/bruno",
+      "integrated": true
+    }
+  ]
+}
+```
 
 ### Import
 
@@ -424,7 +483,7 @@ appman import apps.json --yes --reinstall
 | `--reinstall` | Install even if the app is already present |
 | `--silent`, `-q` | Fewer interactive prompts |
 
-Already-installed apps are skipped unless `--reinstall` is set.
+Already-installed apps are skipped unless `--reinstall` is set. Use a file produced by `appman export`.
 
 
 
@@ -434,7 +493,7 @@ Fix install metadata so automatic updates work (source type, GitHub slug, asset 
 
 ```bash
 appman repair                     # scan all apps
-appman repair firefox             # one app
+appman repair <appname>             # one app
 appman repair bruno --github -f usebruno/bruno
 ```
 
@@ -508,7 +567,7 @@ jobs:
           curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s
       - name: Install test dependencies
         run: |
-          appman install --silent --select-first firefox
+          appman install <appname> --silent --select-first
           appman install --silent --select-first element
       - name: Run tests
         run: |
@@ -548,7 +607,7 @@ done
 ```bash
 #!/bin/bash
 # Lock versions for consistent environments
-appman install --silent --select-first firefox --version 120.0
+appman install <appname> --silent --select-first --version 120.0
 appman install --silent --select-first element --version 1.11.49
 appman install --silent --select-first vscodium --version 1.85.1
 ```
@@ -567,13 +626,14 @@ done
 
 **Export/Import app list:**
 ```bash
-# Export installed apps
-appman list --no-color | awk '{print $1}' > my-apps.txt
+# Export installed apps (JSON manifest with versions and sources)
+appman export apps.json
 
-# Import on another machine
-while read -r app; do
-    appman install --silent --select-first "$app"
-done < my-apps.txt
+# Import on another machine — pinned versions from the file
+appman import apps.json --yes
+
+# Or always install the latest releases
+appman import apps.json --latest --yes
 ```
 
 ### Multi-Architecture Support
@@ -593,7 +653,7 @@ GOARCH=arm go build -o appman-arm .
 **Install specific architecture AppImage:**
 ```bash
 # Force architecture selection
-appman install --no-filter firefox
+appman install <appname> --no-filter
 # Then select the appropriate architecture from the list
 ```
 
@@ -608,7 +668,7 @@ MirrorRoot = https://my-mirror.example.com/get-appimage
 
 **Or via environment variable:**
 ```bash
-APPMAN_MIRROR=https://my-mirror.example.com/get-appimage/%s/core.json appman install firefox
+APPMAN_MIRROR=https://my-mirror.example.com/get-appimage/%s/core.json appman install <appname>
 ```
 
 ## Configuration Reference

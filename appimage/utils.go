@@ -139,6 +139,9 @@ func List(appmanConfig config.Store) ([]AppImage, error) {
 // Returns an error if download fails, installation fails, or the app is already installed
 // (unless UpdateInplace is set).
 func Install(ctx context.Context, options types.InstallOptions, config config.Store) error {
+	// Remove leftover temp*.AppImage from previous failed runs
+	cleanupOrphanTempAppImages(config.LocalStore)
+
 	result, sourceIdentifier, sourceSlug, err := fetchAsset(ctx, options, config)
 	if err != nil {
 		if errors.Is(err, exceptions.ErrAlreadyInstalled) {
@@ -159,21 +162,41 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		return fmt.Errorf("prepare target path: %w", err)
 	}
 
+	// Track unfinished downloads so we never leave garbage in LocalStore on error.
+	committed := false
+	pendingCleanup := []string{targetAppImagePath}
+	defer func() {
+		if committed {
+			return
+		}
+		for _, p := range pendingCleanup {
+			if p == "" {
+				continue
+			}
+			if err := os.Remove(p); err == nil {
+				logger.Debugf("Cleaned up incomplete download: %s", p)
+			}
+		}
+	}()
+
 	if err := downloadAppImage(options, result.Asset, targetAppImagePath); err != nil {
 		return fmt.Errorf("download appimage: %w", err)
 	}
 
 	// Pre-flight: downloaded file must look like a usable AppImage
 	if err := validateDownloadedAppImage(targetAppImagePath); err != nil {
-		_ = os.Remove(targetAppImagePath)
 		return fmt.Errorf("update pre-check failed: %w", err)
 	}
 
 	if options.UpdateInplace {
-		targetAppImagePath, err = handleUpdateInplace(options, config, targetAppImagePath, tmpTargetImagePath)
+		// After successful commit, temp path is gone; final path is the new install.
+		newPath, err := handleUpdateInplace(options, config, targetAppImagePath, tmpTargetImagePath)
 		if err != nil {
 			return fmt.Errorf("handle update inplace: %w", err)
 		}
+		targetAppImagePath = newPath
+		// Temp was renamed away — only clean final path if later steps hard-fail before index write.
+		pendingCleanup = []string{}
 	}
 
 	app := buildAppImage(targetAppImagePath, options, sourceIdentifier, sourceSlug, result.Version, result.UpdatedAt)
@@ -225,6 +248,10 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 	if err := createBinSymlink(options, config, targetAppImagePath); err != nil {
 		return fmt.Errorf("create bin symlink: %w", err)
 	}
+
+	// Install fully recorded — do not delete the AppImage on the way out.
+	committed = true
+	pendingCleanup = nil
 
 	// Quiet during silent/inplace updates — outer update/upgrade prints the summary
 	if !options.Silent && !options.UpdateInplace {
@@ -309,20 +336,56 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 }
 
 func prepareDirectURLAsset(options types.InstallOptions, sourceSlug string) (types.AppmanDlAsset, string, error) {
-	if helpers.CheckIfFileExists(sourceSlug) {
+	sourceSlug = strings.TrimSpace(sourceSlug)
+	if sourceSlug == "" {
+		return types.AppmanDlAsset{}, "", fmt.Errorf("empty download URL or path")
+	}
+
+	// Local path → file:// URL
+	if !strings.Contains(sourceSlug, "://") && helpers.CheckIfFileExists(sourceSlug) {
 		absPath, err := filepath.Abs(sourceSlug)
 		if err != nil {
 			return types.AppmanDlAsset{}, sourceSlug, err
 		}
-
 		sourceSlug = "file://" + absPath
 	}
 
+	// Filename for storage: from URL/path basename
+	fileName := path.Base(sourceSlug)
+	if i := strings.Index(fileName, "?"); i >= 0 {
+		fileName = fileName[:i]
+	}
+	fileName = strings.TrimPrefix(fileName, "file://")
+	if fileName == "" || fileName == "." || fileName == "/" {
+		fileName = options.Executable
+		if fileName == "" {
+			fileName = options.Name
+		}
+		if fileName == "" {
+			fileName = "download"
+		}
+		if !strings.HasSuffix(strings.ToLower(fileName), ".appimage") {
+			fileName += ".AppImage"
+		}
+	}
+
+	// Display / index name
+	displayName := options.Executable
+	if displayName == "" {
+		displayName = options.Name
+	}
+	if displayName == "" {
+		displayName = strings.TrimSuffix(fileName, ".AppImage")
+		displayName = strings.TrimSuffix(displayName, ".appimage")
+	}
+
 	asset := types.AppmanDlAsset{
-		Name:     options.Executable,
+		Name:     fileName,
 		Download: sourceSlug,
 		Size:     "(unknown)",
 	}
+	// Keep executable for later steps via options; Name field is filename only
+	_ = displayName
 
 	return asset, sourceSlug, nil
 }
@@ -372,6 +435,23 @@ func prepareTargetPath(options types.InstallOptions, config config.Store, asset 
 
 // validateDownloadedAppImage performs cheap checks before replacing an installed app.
 // Fails early so a bad download never wipes the previous installation metadata.
+
+// cleanupOrphanTempAppImages removes temp*.AppImage left by interrupted installs/updates.
+func cleanupOrphanTempAppImages(localStore string) {
+	if localStore == "" {
+		return
+	}
+	matches, err := filepath.Glob(filepath.Join(localStore, "temp*.AppImage"))
+	if err != nil {
+		return
+	}
+	for _, m := range matches {
+		if err := os.Remove(m); err == nil {
+			logger.Debugf("Removed orphan temp AppImage: %s", m)
+		}
+	}
+}
+
 func validateDownloadedAppImage(path string) error {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -608,6 +688,7 @@ func handleExistingSymlink(binFile string, config config.Store) error {
 // Returns a slice of successfully updated app executable names, and any error
 // encountered during the process (individual app failures are logged but don't stop the process).
 func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool) ([]string, error) {
+	cleanupOrphanTempAppImages(config.LocalStore)
 	apps, err := List(config)
 
 	updatedApps := []string{}
