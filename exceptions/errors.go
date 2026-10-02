@@ -35,4 +35,6 @@ var (
 	ErrUpToDate = errors.New("up to date")
 	// ErrUserAborted is returned when the user cancels an interactive prompt (e.g. fuzzy finder).
 	ErrUserAborted = errors.New("user aborted")
+	// ErrAlreadyInstalled is returned when install is attempted for an app that is already present.
+	ErrAlreadyInstalled = errors.New("already installed")
 )

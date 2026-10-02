@@ -89,6 +89,8 @@ type GitHubFetchOptions struct {
 	PreferredAssetName string
 	AssetPattern       []string
 	AllowPrerelease    bool
+	// Tag, when set, fetches that exact release instead of "latest".
+	Tag string
 }
 
 // pickBestGitHubAsset chooses the best AppImage asset for automatic updates.
@@ -254,11 +256,29 @@ func GitHubFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) 
 	defer cancel()
 
 	client := newGitHubClient()
-	logger.Debugf("Fetching latest release from %s/%s (prerelease=%v)", owner, repo, opts.AllowPrerelease)
+	logger.Debugf("Fetching release from %s/%s (tag=%q prerelease=%v)", owner, repo, opts.Tag, opts.AllowPrerelease)
 
 	var release *github.RepositoryRelease
 
-	if !opts.AllowPrerelease {
+	if opts.Tag != "" {
+		rel, _, err := client.Repositories.GetReleaseByTag(ctx, owner, repo, opts.Tag)
+		if err != nil {
+			// try with/without leading v
+			alt := opts.Tag
+			if strings.HasPrefix(alt, "v") {
+				alt = strings.TrimPrefix(alt, "v")
+			} else {
+				alt = "v" + alt
+			}
+			rel, _, err = client.Repositories.GetReleaseByTag(ctx, owner, repo, alt)
+			if err != nil {
+				return types.InstallResult{}, fmt.Errorf("github release %q: %w", opts.Tag, err)
+			}
+		}
+		release = rel
+	}
+
+	if release == nil && !opts.AllowPrerelease {
 		// Fast path: single request for the latest stable GitHub Release.
 		rel, resp, err := client.Repositories.GetLatestRelease(ctx, owner, repo)
 		if err == nil && rel != nil {

@@ -61,14 +61,19 @@ func DownloadFileWithProgressBar(url, destination, name string) error {
 
 	_, err = io.Copy(mw, resp.Body)
 	if err != nil {
+		_ = bar.Finish()
+		fmt.Print("\n")
 		return fmt.Errorf("copy data: %w", err)
 	}
 
+	_ = bar.Finish()
+
 	err = f.Close()
 	if err != nil {
+		fmt.Print("\n")
 		return fmt.Errorf("close file: %w", err)
 	}
-	// need a newline here
+	// Always end the progress line so the next status is on a new line
 	fmt.Print("\n")
 
 	return nil

@@ -150,7 +150,7 @@ func fetchCatalog(mirror string) ([]types.AppmanIndex, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch catalog index: %w", err)
 	}
@@ -287,7 +287,7 @@ func fetchGitHubReleaseHint(app types.AppmanIndex) *releaseHint {
 		return nil
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			_ = resp.Body.Close()

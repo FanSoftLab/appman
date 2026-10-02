@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -140,7 +141,13 @@ func List(appmanConfig config.Store) ([]AppImage, error) {
 func Install(ctx context.Context, options types.InstallOptions, config config.Store) error {
 	result, sourceIdentifier, sourceSlug, err := fetchAsset(ctx, options, config)
 	if err != nil {
+		if errors.Is(err, exceptions.ErrAlreadyInstalled) {
+			return nil
+		}
 		return fmt.Errorf("fetch asset: %w", err)
+	}
+	if result.Asset.Download == "" && result.Asset.Name == "" {
+		return fmt.Errorf("fetch asset: empty asset (internal error)")
 	}
 
 	if err := confirmDownload(options, result.Asset); err != nil {
@@ -154,6 +161,12 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 
 	if err := downloadAppImage(options, result.Asset, targetAppImagePath); err != nil {
 		return fmt.Errorf("download appimage: %w", err)
+	}
+
+	// Pre-flight: downloaded file must look like a usable AppImage
+	if err := validateDownloadedAppImage(targetAppImagePath); err != nil {
+		_ = os.Remove(targetAppImagePath)
+		return fmt.Errorf("update pre-check failed: %w", err)
 	}
 
 	if options.UpdateInplace {
@@ -195,7 +208,14 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 	}
 	app.ExtractThumbnail(config.IconStore)
 	if err := app.ProcessDesktopFile(config); err != nil {
-		return fmt.Errorf("process desktop file: %w", err)
+		// On inplace update / silent mode, missing .desktop must not destroy the install.
+		if options.UpdateInplace || options.SkipIntegrate || options.Silent {
+			logger.Warnf("Desktop integration skipped for %s: %v", options.Executable, err)
+			fmt.Printf("%s  Desktop integration skipped (%s)\n", tui.Yellow("!"), err.Error())
+			app.Integrated = false
+		} else {
+			return fmt.Errorf("process desktop file: %w", err)
+		}
 	}
 
 	if err := writeIndexFile(app, options, config); err != nil {
@@ -236,7 +256,7 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 			tui.Blue("ℹ"), tui.Yellow(options.Executable),
 			tui.Yellow("appman update "+options.Executable),
 			tui.Yellow("appman install --update "+options.Executable))
-		return result, sourceIdentifier, sourceSlug, nil
+		return result, sourceIdentifier, sourceSlug, exceptions.ErrAlreadyInstalled
 	}
 
 	if options.RemovePreviousVersions {
@@ -254,6 +274,20 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 		sourceIdentifier = SourceAppmanIndex
 		sourceSlug = options.Name
 		result, err = index.AppmanSurveyUserReleases(ctx, options, config)
+		if err != nil {
+			// Catalog core.json missing — try GitHub link from index.min.json
+			if gh := lookupCatalogGitHubSlug(ctx, options.Name, config); gh != "" {
+				fmt.Printf("%s  Catalog has no install candidate — trying GitHub %s\n",
+					tui.Blue("ℹ"), tui.Yellow(gh))
+				options.FromGithub = true
+				options.From = gh
+				result, err = index.GitHubSurveyUserReleases(ctx, options, config)
+				if err == nil {
+					sourceIdentifier = SourceGitHub
+					sourceSlug = gh
+				}
+			}
+		}
 	default:
 		sourceIdentifier = SourceDirectURL
 		sourceSlug = options.From
@@ -335,6 +369,33 @@ func prepareTargetPath(options types.InstallOptions, config config.Store, asset 
 	return absPath, tmpTargetImagePath, nil
 }
 
+
+// validateDownloadedAppImage performs cheap checks before replacing an installed app.
+// Fails early so a bad download never wipes the previous installation metadata.
+func validateDownloadedAppImage(path string) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat: %w", err)
+	}
+	if st.Size() < 1024 {
+		return fmt.Errorf("file too small (%d bytes) — not a valid AppImage", st.Size())
+	}
+	// ELF magic (AppImages are ELF)
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer f.Close()
+	magic := make([]byte, 4)
+	if _, err := f.Read(magic); err != nil {
+		return fmt.Errorf("read magic: %w", err)
+	}
+	if magic[0] != 0x7f || magic[1] != 'E' || magic[2] != 'L' || magic[3] != 'F' {
+		return fmt.Errorf("not an ELF/AppImage (bad magic)")
+	}
+	return nil
+}
+
 func downloadAppImage(options types.InstallOptions, asset types.AppmanDlAsset, targetPath string) error {
 	logger.Debugf("Connecting to %s", asset.Download)
 
@@ -353,25 +414,55 @@ func downloadAppImage(options types.InstallOptions, asset types.AppmanDlAsset, t
 }
 
 func handleUpdateInplace(options types.InstallOptions, config config.Store, targetPath, tmpTargetPath string) (string, error) {
-	logger.Debugf("Renaming %s to %s", targetPath, tmpTargetPath)
+	// targetPath = newly downloaded temp file
+	// tmpTargetPath = final destination (usually same basename as the new asset)
+	//
+	// IMPORTANT: do NOT call Remove() here — it deletes the index, symlink and
+	// desktop files. If a later step (desktop extraction) fails, the app would
+	// disappear. Only swap files; metadata is rewritten after a successful install.
 
-	if err := os.Rename(targetPath, tmpTargetPath); err != nil {
-		return "", fmt.Errorf("failed to update appimage in place: %w", err)
+	logger.Debugf("Committing update: %s → %s", targetPath, tmpTargetPath)
+
+	// If an older AppImage exists at a different path, remember it for cleanup.
+	oldPath := ""
+	if indexFile, err := findIndexFile(config.IndexStore, options.Executable); err == nil && indexFile != "" {
+		var prev AppImage
+		if b, rerr := os.ReadFile(filepath.Clean(indexFile)); rerr == nil {
+			if json.Unmarshal(b, &prev) == nil && prev.Filepath != "" {
+				absOld, _ := filepath.Abs(prev.Filepath)
+				absNew, _ := filepath.Abs(tmpTargetPath)
+				if absOld != "" && absOld != absNew {
+					oldPath = absOld
+				}
+			}
+		}
 	}
 
-	// AppImage files require execute permissions to run - G302 false positive
-	if err := os.Chmod(tmpTargetPath, filePermExecutable); err != nil { //nolint:gosec // G302: AppImage files require execute permissions
+	// Ensure destination directory exists
+	if err := os.MkdirAll(filepath.Dir(tmpTargetPath), 0o755); err != nil {
+		return "", fmt.Errorf("mkdir destination: %w", err)
+	}
+
+	// Replace destination atomically when possible
+	if helpers.CheckIfFileExists(tmpTargetPath) {
+		_ = os.Remove(tmpTargetPath)
+	}
+	if err := os.Rename(targetPath, tmpTargetPath); err != nil {
+		// Cross-device fallback
+		if _, copyErr := helpers.CopyFile(targetPath, tmpTargetPath); copyErr != nil {
+			return "", fmt.Errorf("failed to update appimage in place: %w", err)
+		}
+		_ = os.Remove(targetPath)
+	}
+
+	if err := os.Chmod(tmpTargetPath, filePermExecutable); err != nil { //nolint:gosec
 		return "", fmt.Errorf("chmod: %w", err)
 	}
 
-	removeOptions := types.RemoveOptions{
-		Executable:    options.Executable,
-		NewFilepath:   tmpTargetPath,
-		RemoveInPlace: options.UpdateInplace,
-	}
-
-	if err := Remove(removeOptions, config); err != nil {
-		return "", fmt.Errorf("remove old version: %w", err)
+	// Remove previous AppImage blob only (keep index until new one is written)
+	if oldPath != "" && oldPath != tmpTargetPath {
+		logger.Debugf("Removing previous AppImage file %s", oldPath)
+		_ = os.Remove(oldPath)
 	}
 
 	return tmpTargetPath, nil
@@ -516,7 +607,7 @@ func handleExistingSymlink(binFile string, config config.Store) error {
 //
 // Returns a slice of successfully updated app executable names, and any error
 // encountered during the process (individual app failures are logged but don't stop the process).
-func Upgrade(ctx context.Context, config config.Store, silent bool) ([]string, error) {
+func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool) ([]string, error) {
 	apps, err := List(config)
 
 	updatedApps := []string{}
@@ -606,10 +697,14 @@ func Update(ctx context.Context, options types.Options, config config.Store) err
 //
 // Returns the newly installed AppImage pointer, or an error if removal or installation fails.
 func RemoveAndInstall(ctx context.Context, options types.InstallOptions, config config.Store, app *AppImage) (*AppImage, error) {
-	// for GitHub releases, we have to force the removal of the old
-	// appimage before continuing, because there is no verification
-	// of the method which can be used to check if the appimage is up-to-date
-	// or not.
+	// Snapshot index so we can restore metadata if reinstall fails after Remove.
+	indexPath := path.Join(config.IndexStore, app.Executable) + ".json"
+	var indexBackup []byte
+	if b, err := os.ReadFile(indexPath); err == nil {
+		indexBackup = b
+	}
+	oldFile := app.Filepath
+
 	err := Remove(types.RemoveOptions{Executable: app.Executable}, config)
 	if err != nil {
 		return nil, err
@@ -617,7 +712,13 @@ func RemoveAndInstall(ctx context.Context, options types.InstallOptions, config 
 
 	err = Install(ctx, options, config)
 	if err != nil {
-		return nil, err
+		// Best-effort: restore index JSON so the app is still visible to list/repair
+		if len(indexBackup) > 0 {
+			_ = os.MkdirAll(config.IndexStore, 0o755)
+			_ = os.WriteFile(indexPath, indexBackup, 0o644)
+		}
+		return nil, fmt.Errorf("reinstall failed after removal: %w\n   Previous file was: %s\n   Restore: appman install %s",
+			err, oldFile, app.Executable)
 	}
 
 	// after installing, we need to resolve the name of the new app and reload from index
@@ -1128,7 +1229,10 @@ func handleAppImageUpdate(_ context.Context, _ types.Options, config config.Stor
 		app.Integrated = false
 	}
 	if err := app.ProcessDesktopFile(config); err != nil {
-		return nil, fmt.Errorf("process desktop file: %w", err)
+		// Keep the updated binary even if .desktop is missing
+		logger.Warnf("Desktop integration skipped after zsync for %s: %v", app.Executable, err)
+		fmt.Printf("%s  Desktop integration skipped (%s)\n", tui.Yellow("!"), err.Error())
+		app.Integrated = false
 	}
 
 	return saveUpdatedApp(app, config)
@@ -1307,10 +1411,10 @@ func Remove(options types.RemoveOptions, config config.Store) error {
 	_ = bar.Add(1)
 
 	_ = bar.Finish()
+	fmt.Print("\n")
 
 	// Suppress progress noise when removal is part of an inplace update
 	if !options.RemoveInPlace {
-		fmt.Printf("\n")
 		fmt.Printf("%s  %s removed successfully (including update history)\n", tui.Green("✓"), tui.Yellow(app.Executable))
 	}
 	logger.Debugf("Removing all files completed successfully")
@@ -1465,6 +1569,58 @@ func parseFlexibleTime(s string) time.Time {
 }
 
 // RepairOptions controls metadata repair for one or all apps.
+
+// lookupCatalogGitHubSlug finds a GitHub owner/repo for an app name from index.min.json.
+func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store) string {
+	name = strings.TrimSpace(strings.ToLower(name))
+	if name == "" || cfg.MirrorRoot == "" {
+		return ""
+	}
+	url := strings.TrimRight(cfg.MirrorRoot, "/") + "/index.min.json"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var entries []struct {
+		Name  string `json:"name"`
+		Links []struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		} `json:"links"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if strings.ToLower(e.Name) != name {
+			continue
+		}
+		for _, l := range e.Links {
+			if strings.EqualFold(l.Type, "GitHub") && l.URL != "" {
+				u := strings.TrimPrefix(l.URL, "https://github.com/")
+				u = strings.TrimPrefix(u, "http://github.com/")
+				u = strings.Trim(u, "/")
+				parts := strings.Split(u, "/")
+				if len(parts) >= 2 {
+					return parts[0] + "/" + parts[1]
+				}
+				if strings.Count(u, "/") == 1 {
+					return u
+				}
+			}
+		}
+	}
+	return ""
+}
+
 type RepairOptions struct {
 	Executable string // empty = all apps
 	FromGithub bool

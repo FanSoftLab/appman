@@ -213,8 +213,8 @@ func upgradeAppImageCliContextWrapper(c *cli.Context) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	// upgrade is always non-interactive (apt-like)
-	_, err = appimage.Upgrade(c.Context, *appmanConfig, true)
+	// upgrade is always non-interactive (apt-like); --dry-run only checks
+	_, err = appimage.Upgrade(c.Context, *appmanConfig, true, c.Bool("dry-run") || c.Bool("check"))
 	if err != nil {
 		return fmt.Errorf("upgrade appimages: %w", err)
 	}
@@ -364,7 +364,7 @@ func daemonCliContextWrapper(context *cli.Context) error {
 	}
 
 	daemon.Sync(func() ([]string, error) {
-		return appimage.Upgrade(context.Context, *appmanConfig, true)
+		return appimage.Upgrade(context.Context, *appmanConfig, true, context.Bool("dry-run") || context.Bool("check"))
 	})
 
 	return nil
@@ -410,7 +410,7 @@ func fetchLatestVersion(ctx context.Context, url string) (string, error) {
 		return "", fmt.Errorf("create request: %w", err)
 	}
 
-	r, err := http.DefaultClient.Do(req)
+	r, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("execute request: %w", err)
 	}

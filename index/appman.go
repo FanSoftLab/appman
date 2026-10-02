@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"runtime"
 	"strconv"
+	"time"
 
 	"appman/config"
 	"appman/internal/helpers"
@@ -75,7 +76,7 @@ func fetchReleaseData(ctx context.Context, targetURL string) ([]byte, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
 	}

@@ -138,7 +138,7 @@ func FetchCatalog(mirror string) ([]types.AppmanIndex, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch catalog index: %w", err)
 	}

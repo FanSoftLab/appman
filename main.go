@@ -333,8 +333,15 @@ func buildUpgradeCommand() *cli.Command {
 
 Unlike "appman update <name>", this command updates every app.
 
+Use --dry-run / --check to only report which apps have updates (no download).
+
 EXAMPLES:
-   appman upgrade`,
+   appman upgrade
+   appman upgrade --dry-run
+   appman upgrade --check`,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "dry-run", Aliases: []string{"check", "n"}, Usage: "Only check for updates; do not download or install"},
+		},
 	}
 }
 

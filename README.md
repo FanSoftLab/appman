@@ -67,6 +67,7 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
   - [List](#list)
   - [Export](#export)
   - [Import](#import)
+  - [Repair](#repair)
   - [Daemon](#daemon-1)
 - [Versioning](#versioning)
 - [Advanced Usage Examples](#advanced-usage-examples)
@@ -190,6 +191,8 @@ Here, `name_of_the_app_here` specifies the name of the application. This name wi
 appman install <appname> --version 120.0
 ```
 
+**Catalog without AppImage candidate:** if the AppImage catalog has no installable release (`core.json` empty), appman tries the app’s **GitHub** link from the catalog index automatically.
+
 **Non-interactive install (for scripts/CI):**
 ```bash
 appman install <appname> --silent --select-first
@@ -202,27 +205,28 @@ appman install <appname> --no-integrate
 
 ### Updating AppImages
 
-AppImages can be optionally [automatically updated using the `appmand` daemon](#daemon), but to achieve this manually:
+AppImages can be optionally [automatically updated using the `appmand` daemon](#daemon), or updated manually:
 
 **Update one app** (name required):
 ```bash
 appman update <appname>
 appman update <appname> --silent
 ```
-Uses embedded update info (zsync) when available; otherwise checks the original install source (catalog / GitHub).
+Uses embedded update info (zsync) when available; otherwise checks the original install source (catalog / GitHub). GitHub checks use a fast `GetLatestRelease` path with a network timeout so large repos (e.g. FreeCAD) do not hang.
 
 **Update all installed apps:**
 ```bash
 appman upgrade
+appman upgrade --dry-run    # check only — no download
+appman upgrade --check      # same as --dry-run
 ```
-Non-interactive bulk update (like `apt upgrade`).
+Non-interactive bulk update (like `apt upgrade`). A failure for one app does not stop the rest.
 
-
-**Force full re-download (for AppImages without delta support):**
-```bash
-appman install <appname>
-```
-To install the latest version of Zoom (or any app) as a fresh install.
+**Safety during updates**
+- The old install is not wiped before the new binary is verified (ELF check).
+- Missing `.desktop` files no longer remove the app; desktop integration is best-effort.
+- Asset selection prefers the same app name / previous asset so a multi-AppImage GitHub release cannot replace the wrong binary.
+- `--force-remove` still does a full remove-then-install; if reinstall fails, index metadata is restored when possible and a clear recovery message is shown.
 
 **Update with AppImageUpdate (zsync delta):**
 ```bash
@@ -237,18 +241,6 @@ appman update <appname> --force-remove
 **Non-interactive update:**
 ```bash
 appman update <appname> --silent --select-first
-```
-
-#### Upgrade All Apps
-
-Update all installed AppImages at once:
-```bash
-appman upgrade
-```
-
-With AppImageUpdate for supported apps:
-```bash
-appman upgrade --with-au
 ```
 
 ### Configuration
@@ -383,7 +375,13 @@ Updates **all** installed AppImages (non-interactive). No app name argument.
 
 ```bash
 appman upgrade
+appman upgrade --dry-run
+appman upgrade --check
 ```
+
+| Flag | Alias | Description |
+|------|-------|-------------|
+| `--dry-run` | `--check`, `-n` | Only report which apps have updates; do not download or install |
 
 ### Remove
 
@@ -404,25 +402,48 @@ appman upgrade
 ```bash
 appman export [file]
 appman export -o apps.json
+appman export > my-apps.json
 ```
 
-Writes a JSON manifest of all installed apps (name, version, source). Use `-` or omit the path to write to stdout.
+Writes a JSON manifest of all installed apps (name, version, source, GitHub slug / URL, integration flag). Omit the path or use `-` to write to stdout.
 
 ### Import
 
 ```bash
 appman import <file>
-appman import apps.json --latest
+appman import apps.json              # prefer versions recorded in the file
+appman import apps.json --latest     # always install newest available
 appman import apps.json --yes --reinstall
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--latest`, `-l` | Install newest releases instead of versions from the file |
+| *(default)* | Prefer **pinned versions** from the export (GitHub tag / catalog tag when available) |
+| `--latest`, `-l` | Install newest releases even if the file lists an older version |
 | `--yes`, `-y` | Skip confirmation |
 | `--reinstall` | Install even if the app is already present |
 | `--silent`, `-q` | Fewer interactive prompts |
 
+Already-installed apps are skipped unless `--reinstall` is set.
+
+
+
+### Repair
+
+Fix install metadata so automatic updates work (source type, GitHub slug, asset pattern).
+
+```bash
+appman repair                     # scan all apps
+appman repair firefox             # one app
+appman repair bruno --github -f usebruno/bruno
+```
+
+When using `--github` / `--from`, the **app name is required** (avoids retargeting every install by mistake).
+
+| Flag | Description |
+|------|-------------|
+| `--github` | Set source to GitHub; requires `--from owner/repo` and an app name |
+| `--from` | GitHub `owner/repo` or catalog slug |
 
 ### Init
 
@@ -652,6 +673,14 @@ sudo pacman -S fuse2 xdg-utils systemd
 | ARM 64-bit | arm64 | ✅ |
 
 ## Troubleshooting
+
+### Update safety & checks
+
+- Use `appman upgrade --dry-run` to see which apps would update without downloading.
+- If an update fails, other apps in the same `upgrade` run continue.
+- After a failed `--force-remove` update, reinstall with `appman install <name>` (index may have been restored).
+- Repair a broken GitHub source: `appman repair <name> --github -f owner/repo`.
+
 
 ### AppImage won't run
 
