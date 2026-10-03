@@ -503,8 +503,18 @@ appman catalog remove <remote-id>
 appman catalog edit <remote-id> --name NAME --origin URL
 appman catalog move <remote-id> up|down
 appman catalog priority <remote-id> <n>
-appman catalog personal show|add|remove|edit|clear|export …
 appman catalog import ./catalog.json --as-personal
+
+# Apps inside a local catalog (GitHub slug; install not required)
+appman catalog apps list
+appman catalog apps add --slug owner/repo [-e name]
+appman catalog apps remove <appname>
+appman catalog apps edit <appname> --slug owner/repo
+
+appman catalog personal show
+appman catalog personal add --slug owner/repo [-e name]
+appman catalog personal add <installed-github-app>
+appman catalog personal remove|edit|clear|export …
 ```
 
 See [Application catalogs](#application-catalogs).
@@ -779,17 +789,50 @@ If **all** are disabled, `search` and `install <name>` tell you how to enable th
 appman catalog list                         # status + priority (PRI column)
 appman catalog enable official|personal|<remote-id>
 appman catalog disable official|personal|<remote-id>
+```
 
-# Personal (local) — GitHub apps only
+### Managing apps in a local catalog
+
+Entries are **GitHub** apps only (`owner/repo`). The app does **not** need to be installed first if you pass `--slug`.
+
+```bash
+# List apps in personal (default) or another local catalog
+appman catalog apps list
+appman catalog apps list personal
+
+# Add by GitHub slug (not necessarily installed)
+appman catalog apps add --slug owner/repo
+appman catalog apps add --slug owner/repo -e myname
+appman catalog apps add personal --slug owner/repo
+
+# Remove / edit
+appman catalog apps remove <appname>
+appman catalog apps edit <appname> --slug owner/repo
+appman catalog apps edit <appname> -e newname
+```
+
+Same for the **personal** shortcut commands:
+
+```bash
 appman catalog personal show
-appman catalog personal add <appname>       # must be installed from GitHub
+appman catalog personal add --slug owner/repo [-e name]
+appman catalog personal add <installed-github-app>   # must already be installed from GitHub
 appman catalog personal remove <appname>
 appman catalog personal edit <appname> --slug owner/repo
 appman catalog personal edit <appname> --executable newname
 appman catalog personal clear [--yes]
 appman catalog personal export [file]
+```
 
-# Remote catalogs
+After a normal (non-silent) **GitHub** install you may be asked:
+
+```text
+? Add <appname> to your personal app catalog? [y/N]
+```
+
+### Remote catalogs (sources)
+
+```bash
 appman catalog add <url|github-repo|path> [--name ID]
 appman catalog remove <remote-id>
 appman catalog update [remote-id]
@@ -799,11 +842,8 @@ appman catalog priority <remote-id> <n>     # 1 = highest remote
 appman catalog import <url|path> [--as-personal] [--force]
 ```
 
-After a normal (non-silent) install you may be asked:
-
-```text
-? Add <appname> to your personal app catalog? [y/N]
-```
+For a remote added from a **local file** (`file://` or path), `catalog apps add|remove|edit` can change its entries.  
+HTTP/GitHub remotes are read-only in appman — change the upstream JSON or `import --as-personal`.
 
 Install still works without any catalog:
 

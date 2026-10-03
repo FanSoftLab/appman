@@ -588,10 +588,17 @@ REMOTE
   appman catalog move <remote-id> up|down
   appman catalog priority <remote-id> <n>   # 1 = highest among remotes
 
-PERSONAL (GitHub installs only)
+APPS IN LOCAL CATALOG (GitHub only; install not required if --slug is set)
+  appman catalog apps list [personal|remote-id]
+  appman catalog apps add [--slug owner/repo] [-e name]
+  appman catalog apps add personal --slug owner/repo -e myname
+  appman catalog apps remove <appname> [personal|remote-id]
+  appman catalog apps edit <appname> [--slug owner/repo] [-e name]
+
+PERSONAL (same catalog; shortcuts)
   appman catalog personal show
-  appman catalog personal add <appname>
   appman catalog personal add --slug owner/repo [-e name]
+  appman catalog personal add <installed-github-app>
   appman catalog personal remove <appname>
   appman catalog personal edit <appname> --slug owner/repo
   appman catalog personal clear [--yes]

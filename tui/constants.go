@@ -105,8 +105,12 @@ func AppHelpTemplate() string {
    Priority:    personal → remotes (list order) → official
    appman catalog list
    appman catalog enable|disable official|personal|<id>
-   appman catalog add <url>   |  remove <id>  |  move <id> up|down
-   appman catalog personal add|remove|edit <appname>
+   appman catalog add <url>  |  remove <id>  |  move <id> up|down
+   appman catalog apps list
+   appman catalog apps add --slug owner/repo [-e name]
+   appman catalog apps remove|edit <appname>
+   appman catalog personal add --slug owner/repo
+   appman catalog personal add <installed-app>
 
 %s
    integrate     yes | no | ask   (default: ask)  desktop shortcuts / icons
