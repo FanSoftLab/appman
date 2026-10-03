@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"appman/catalog"
+	"appman/config"
 	"appman/exceptions"
 	"appman/tui"
 	"appman/types"
@@ -44,9 +46,59 @@ func WithCliAndName(mirror, name string) error {
 
 // WithCliOptions launches search with query / category filter / list-categories.
 func WithCliOptions(mirror string, opts CliOptions) error {
-	apps, err := fetchCatalog(mirror)
-	if err != nil {
-		return err
+	// Catalog enablement
+	localStore := ""
+	if cfgPath, err := config.GetPath(); err == nil {
+		if cfg, err := config.NewAppmanConfig(cfgPath); err == nil {
+			localStore = cfg.LocalStore
+		}
+	}
+	mgr, _ := catalog.NewManager(localStore)
+	var settings catalog.Settings
+	if mgr != nil {
+		settings, _ = mgr.Settings()
+	} else {
+		settings = catalog.DefaultSettings()
+	}
+	if !settings.AnyEnabled() {
+		fmt.Printf("\n%s  %s\n\n", tui.Red("✗"), catalog.NoCatalogsMessage())
+		return nil
+	}
+
+	var apps []types.AppmanIndex
+	// Official catalog
+	if settings.OfficialEnabled {
+		official, err := fetchCatalog(mirror)
+		if err != nil {
+			return err
+		}
+		apps = append(apps, official...)
+	}
+	// Personal + remote (personal wins on duplicate ids via CollectSearchEntries order + later merge)
+	if mgr != nil {
+		userApps := catalog.CollectSearchEntries(mgr.Paths, settings)
+		// Prepend user apps so they appear first; dedupe by name against official
+		if len(userApps) > 0 {
+			seen := map[string]bool{}
+			for _, a := range userApps {
+				seen[strings.ToLower(a.Name)] = true
+				seen[strings.ToLower(a.ID)] = true
+			}
+			merged := append([]types.AppmanIndex{}, userApps...)
+			for _, a := range apps {
+				key := strings.ToLower(a.Name)
+				if seen[key] || seen[strings.ToLower(a.ID)] {
+					continue
+				}
+				merged = append(merged, a)
+			}
+			apps = merged
+		}
+	}
+
+	if len(apps) == 0 {
+		fmt.Printf("\n%s  No apps available from enabled catalogs.\n\n", tui.Yellow("ℹ"))
+		return nil
 	}
 
 	sort.SliceStable(apps, func(i, j int) bool {

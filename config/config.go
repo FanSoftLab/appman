@@ -1,18 +1,13 @@
 // Package config handles appman configuration management.
-// It provides functionality to load, create, and interactively configure appman settings
-// including AppImage storage paths, mirror URLs, icon themes, and desktop integration preferences.
-//
-// Configuration is stored as an INI file in the XDG config directory (~/.config/appman/config.ini).
-// The package supports migration from older configuration versions and provides
-// an interactive setup wizard for first-time users.
+// Configuration is stored as JSON in ~/.config/appman/config.json.
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"appman/daemon"
@@ -20,26 +15,27 @@ import (
 	"github.com/AlecAivazis/survey/v2"
 
 	"github.com/adrg/xdg"
-	"gopkg.in/ini.v1"
 )
 
 const (
 	// DefaultLocalStore is the default directory for storing AppImages.
 	DefaultLocalStore = "~/.local/applications"
+	// ConfigFormatVersion is written into config.json.
+	ConfigFormatVersion = 1
 )
 
-// Store holds the appman configuration settings.
+// Store holds the appman configuration settings (JSON on disk).
 type Store struct {
-	Version           int
-	Mirror            string
-	MirrorRoot        string
-	LocalStore        string
-	IconStore         string
-	IndexStore        string
-	ApplicationStore  string
-	CustomIconTheme   bool
-	Integrate         string
-	AppImageSuffix    string
+	Version          int    `json:"version"`
+	Mirror           string `json:"mirror"`
+	MirrorRoot       string `json:"mirror_root"`
+	LocalStore       string `json:"local_store"`
+	IconStore        string `json:"icon_store"`
+	IndexStore       string `json:"index_store"`
+	ApplicationStore string `json:"application_store"`
+	CustomIconTheme  bool   `json:"custom_icon_theme"`
+	Integrate        string `json:"integrate"`
+	AppImageSuffix   string `json:"appimage_suffix"`
 }
 
 const (
@@ -51,14 +47,14 @@ const (
 	IntegrateAsk = "ask"
 )
 
+// PopulateDefaults fills XDG-compliant default paths and mirrors.
 func (store *Store) PopulateDefaults() error {
-	// Config directory: ~/.config/appman/
 	configDir, err := xdg.ConfigFile("appman")
 	if err != nil {
 		return fmt.Errorf("could not find XDG config path: %w", err)
 	}
+	configDir = filepath.Dir(configDir)
 
-	// Local store: ~/.local/applications/
 	localStore := DefaultLocalStore
 	if strings.HasPrefix(localStore, "~/") {
 		home, err := os.UserHomeDir()
@@ -71,7 +67,6 @@ func (store *Store) PopulateDefaults() error {
 	iconStore := filepath.Join(localStore, "icons")
 	indexStore := filepath.Join(localStore, "index")
 
-	// Application store (for .desktop files): ~/.local/share/applications/
 	applicationsStore, err := xdg.DataFile("applications")
 	if err != nil {
 		return fmt.Errorf("could not find XDG applications path: %w", err)
@@ -80,12 +75,13 @@ func (store *Store) PopulateDefaults() error {
 	_ = os.MkdirAll(iconStore, 0o750)
 	_ = os.MkdirAll(indexStore, 0o750)
 	_ = os.MkdirAll(configDir, 0o750)
+
+	store.Version = ConfigFormatVersion
 	store.CustomIconTheme = false
 	store.IconStore = iconStore
 	store.LocalStore = localStore
 	store.IndexStore = indexStore
 	store.ApplicationStore = applicationsStore
-	store.Version = 2
 	store.Integrate = IntegrateAsk
 	store.AppImageSuffix = " (AppImage)"
 	store.Mirror = "https://g.srev.in/get-appimage/%s/core.json"
@@ -94,169 +90,115 @@ func (store *Store) PopulateDefaults() error {
 	return nil
 }
 
-func (store *Store) migrate(newStore Store, configCore *ini.Section) {
-	if newStore.CustomIconTheme {
-		store.CustomIconTheme = newStore.CustomIconTheme
+// mergeNonEmpty copies non-empty / non-zero fields from src into store.
+func (store *Store) mergeNonEmpty(src Store) {
+	if src.Version != 0 {
+		store.Version = src.Version
 	}
-
-	if newStore.IconStore != "" {
-		store.IconStore = newStore.IconStore
+	if src.CustomIconTheme {
+		store.CustomIconTheme = true
 	}
-
-	if newStore.LocalStore != "" {
-		store.LocalStore = newStore.LocalStore
+	if src.IconStore != "" {
+		store.IconStore = src.IconStore
 	}
-
-	if newStore.IndexStore != "" {
-		store.IndexStore = newStore.IndexStore
+	if src.LocalStore != "" {
+		store.LocalStore = src.LocalStore
 	}
-
-	if newStore.ApplicationStore != "" {
-		store.ApplicationStore = newStore.ApplicationStore
+	if src.IndexStore != "" {
+		store.IndexStore = src.IndexStore
 	}
-
-	if newStore.Mirror != "" {
-		store.Mirror = newStore.Mirror
+	if src.ApplicationStore != "" {
+		store.ApplicationStore = src.ApplicationStore
 	}
-
-	if newStore.MirrorRoot != "" {
-		store.MirrorRoot = newStore.MirrorRoot
+	if src.Mirror != "" {
+		store.Mirror = src.Mirror
 	}
-
-	// Allow explicit empty AppImageSuffix - check if key exists in config
-	if configCore != nil && configCore.HasKey("AppImageSuffix") {
-		store.AppImageSuffix = newStore.AppImageSuffix
+	if src.MirrorRoot != "" {
+		store.MirrorRoot = src.MirrorRoot
 	}
+	if src.Integrate != "" {
+		store.Integrate = src.Integrate
+	}
+	// AppImageSuffix may be intentionally empty — always take from file when present
+	store.AppImageSuffix = src.AppImageSuffix
 }
 
-func (store *Store) write(configPath string) error {
-	baseConfig := ini.Empty()
-	appman := baseConfig.Section("Appman")
-	appman.Key("Version").SetValue(strconv.Itoa(store.Version))
-	appman.Key("Mirror").SetValue(store.Mirror)
-	appman.Key("MirrorRoot").SetValue(store.MirrorRoot)
-	appman.Key("ApplicationStore").SetValue(store.ApplicationStore)
-	appman.Key("IconStore").SetValue(store.IconStore)
-	appman.Key("LocalStore").SetValue(store.LocalStore)
-	appman.Key("CustomIconTheme").SetValue(strconv.FormatBool(store.CustomIconTheme))
-	appman.Key("Integrate").SetValue(store.Integrate)
-	appman.Key("AppImageSuffix").SetValue(store.AppImageSuffix)
-
-	logger.Debugf("Attempting to write INI v2 configuration into %s", configPath)
-
-	// Validate config path to prevent path traversal (G304)
-	configPath = filepath.Clean(configPath)
-
-	configFile, err := os.Create(configPath)
-	if err != nil {
-		return fmt.Errorf("create config file: %w", err)
-	}
-
-	logger.Debugf("Marshalling into configuration file")
-
-	_, err = baseConfig.WriteTo(configFile)
-	if err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-
-	err = configFile.Close()
-	if err != nil {
-		return fmt.Errorf("close config file: %w", err)
-	}
-
-	logger.Debugf("Configuration file written into '%s' successfully", configPath)
-
-	return nil
-}
-
-// Write writes the configuration to the specified file path.
+// Write writes the configuration as JSON to configPath.
 func (store *Store) Write(configPath string) error {
 	return store.write(configPath)
 }
 
-// NewAppmanDefaultConfig creates a fresh configuration for appman from the pre-specified defaults.
-// It populates XDG-compliant paths for data, icons, index, and applications directories,
-// sets the default mirror to the Appman AppImage catalog, and configures integration to "ask" mode.
-//
-// Returns a pointer to a Store with all default values populated.
+func (store *Store) write(configPath string) error {
+	configPath = filepath.Clean(configPath)
+	if store.Version == 0 {
+		store.Version = ConfigFormatVersion
+	}
+
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o750); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
+	}
+
+	data, err := json.MarshalIndent(store, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	data = append(data, '\n')
+
+	tmp := configPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	if err := os.Rename(tmp, configPath); err != nil {
+		return fmt.Errorf("replace config: %w", err)
+	}
+
+	logger.Debugf("Configuration written to %s", configPath)
+	return nil
+}
+
+// NewAppmanDefaultConfig creates a fresh default configuration.
 func NewAppmanDefaultConfig() (*Store, error) {
 	appmanDefaultConfig := &Store{}
 	if err := appmanDefaultConfig.PopulateDefaults(); err != nil {
 		return nil, err
 	}
-
 	return appmanDefaultConfig, nil
 }
 
-// NewAppmanConfig creates a new configuration from the configuration file if it exists,
-// otherwise returns the default configuration.
-// It reads the INI file at configPath, parses the [Appman] section, and merges any
-// custom values with defaults (migrating older configs if needed).
-//
-// Parameters:
-//   - configPath: Path to the appman configuration INI file.
-//
-// Returns a pointer to a Store with merged configuration, or an error if the file
-// exists but cannot be read or parsed.
+// NewAppmanConfig loads JSON config from configPath, or returns defaults if missing.
 func NewAppmanConfig(configPath string) (*Store, error) {
-	customStore := &Store{}
-
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		logger.Debug("No configuration found. Fall back to defaults")
 		return NewAppmanDefaultConfig()
 	}
 
-	// Init new YAML decode
-	// Validate config path to prevent path traversal (G304)
 	configPath = filepath.Clean(configPath)
-
-	configRaw, err := os.ReadFile(configPath)
+	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := ini.Load(configRaw)
+	var custom Store
+	if err := json.Unmarshal(raw, &custom); err != nil {
+		return nil, fmt.Errorf("parse config JSON %s: %w", configPath, err)
+	}
+
+	defStore, err := NewAppmanDefaultConfig()
 	if err != nil {
-		return customStore, err
-	}
-
-	configCore := config.Section("Appman")
-
-	customStore = &Store{
-		Version:           configCore.Key("Version").MustInt(),
-		Mirror:            configCore.Key("Mirror").String(),
-		LocalStore:        configCore.Key("LocalStore").String(),
-		IndexStore:        configCore.Key("IndexStore").String(),
-		IconStore:         configCore.Key("IconStore").String(),
-		ApplicationStore:  configCore.Key("ApplicationStore").String(),
-		CustomIconTheme:   configCore.Key("CustomIconTheme").MustBool(),
-		Integrate:         configCore.Key("Integrate").String(),
-		AppImageSuffix:    configCore.Key("AppImageSuffix").String(),
-	}
-	defStore := &Store{}
-	if err := defStore.PopulateDefaults(); err != nil {
 		return nil, err
 	}
-	defStore.migrate(*customStore, configCore)
-
+	defStore.mergeNonEmpty(custom)
+	// Re-derive index/icon under LocalStore if only LocalStore was set
+	if custom.LocalStore != "" && custom.IndexStore == "" {
+		defStore.IndexStore = filepath.Join(defStore.LocalStore, "index")
+	}
+	if custom.LocalStore != "" && custom.IconStore == "" {
+		defStore.IconStore = filepath.Join(defStore.LocalStore, "icons")
+	}
 	return defStore, nil
 }
 
-// NewAppmanConfigInteractive creates a new configuration interactively by prompting the user.
-// It loads existing configuration (or defaults), then prompts for:
-//   - Auto-update via systemd service (if not already installed)
-//   - Custom icon theme usage
-//   - AppImage storage directory (validates existence and permissions)
-//   - Default integration behavior (always/never/ask)
-//
-// The configuration is written to configPath. If auto-update is enabled, it also
-// installs/starts the systemd user service.
-//
-// Parameters:
-//   - configPath: Path where the configuration INI file will be written.
-//
-// Returns the created configuration Store, or an error if any prompt fails or
-// the configuration cannot be written.
+// NewAppmanConfigInteractive prompts for settings and writes config JSON.
 func NewAppmanConfigInteractive(configPath string) (*Store, error) {
 	logger.Debug("Initializing survey for new appman config")
 
@@ -274,28 +216,24 @@ func NewAppmanConfigInteractive(configPath string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	cfg.CustomIconTheme = customIconThemesEnabled
 
 	localStore, err := promptLocalStore(cfg.LocalStore)
 	if err != nil {
 		return nil, err
 	}
-
 	cfg.LocalStore = localStore
 
 	if err := setupStorePaths(cfg); err != nil {
 		return nil, err
 	}
 
-	integrate, err := promptIntegration()
+	integrate, err := promptIntegrate(cfg.Integrate)
 	if err != nil {
 		return nil, err
 	}
-
 	cfg.Integrate = integrate
-
-	logger.Debug(cfg)
+	cfg.Version = ConfigFormatVersion
 
 	if err := cfg.Write(configPath); err != nil {
 		return nil, err
@@ -320,11 +258,9 @@ func promptAutoUpdate() (bool, error) {
 		Message: "Do you want to enable auto-update?",
 		Help:    "Auto update will install a systemd service which will periodically check for updates and install the latest version.",
 	}
-
 	if err := helpers.AskOne(prompt, &autoUpdateEnabled); err != nil {
 		return false, err
 	}
-
 	return autoUpdateEnabled, nil
 }
 
@@ -334,11 +270,9 @@ func promptCustomIconTheme() (bool, error) {
 		Message: "Do you use custom icon themes?",
 		Help:    "Custom Icon Themes provide uniform icon themes for AppImages",
 	}
-
 	if err := helpers.AskOne(prompt, &customIconThemesEnabled); err != nil {
 		return false, err
 	}
-
 	return customIconThemesEnabled, nil
 }
 
@@ -354,16 +288,29 @@ func promptLocalStore(defaultPath string) (string, error) {
 		if !ok {
 			return errors.New("invalid input type")
 		}
-
-		dirExists := helpers.CheckIfDirectoryExists(str)
-		if dirExists {
+		if helpers.CheckIfDirectoryExists(str) {
 			return nil
 		}
-
 		return errors.New("directory does not exist, or no sufficient permission to open directory")
 	}))
-
 	return whereToSave, err
+}
+
+func promptIntegrate(defaultVal string) (string, error) {
+	if defaultVal == "" {
+		defaultVal = IntegrateAsk
+	}
+	answer := defaultVal
+	prompt := &survey.Select{
+		Message: "Desktop integration default:",
+		Options: []string{IntegrateAlways, IntegrateNever, IntegrateAsk},
+		Default: defaultVal,
+		Help:    "yes = always integrate, no = never, ask = prompt each install",
+	}
+	if err := helpers.AskOne(prompt, &answer); err != nil {
+		return defaultVal, err
+	}
+	return answer, nil
 }
 
 func setupStorePaths(cfg *Store) error {
@@ -394,21 +341,8 @@ func setupStorePaths(cfg *Store) error {
 	if err := os.MkdirAll(cfg.IndexStore, 0o750); err != nil {
 		return fmt.Errorf("failed to create index store directory: %w", err)
 	}
-
 	if err := os.MkdirAll(cfg.IconStore, 0o750); err != nil {
 		return fmt.Errorf("failed to create icon store directory: %w", err)
 	}
-
 	return nil
-}
-
-func promptIntegration() (string, error) {
-	integrate := ""
-	prompt := &survey.Select{
-		Message: "Do you want to integrate AppImages by default?",
-		Options: []string{IntegrateAlways, IntegrateNever, IntegrateAsk},
-	}
-	err := helpers.AskOne(prompt, &integrate)
-
-	return integrate, err
 }

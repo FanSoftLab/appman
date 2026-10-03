@@ -67,6 +67,7 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
   - [List](#list)
   - [Export](#export)
   - [Import](#import)
+  - [Catalog](#catalog)
   - [Repair](#repair)
   - [Daemon](#daemon-1)
 - [Versioning](#versioning)
@@ -78,6 +79,7 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 - [Configuration Reference](#configuration-reference)
 - [Requirements](#requirements)
 - [Architecture Support](#architecture-support)
+- [Application catalogs](#application-catalogs)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [License & attribution](#license--attribution)
@@ -259,7 +261,9 @@ appman init
 ```
 Answer all the questions that follow to customize your setup.
 
-**Configuration file location:** `~/.config/appman/v2/config.ini`
+**Configuration file location:** `~/.config/appman/config.json`
+
+Catalog settings: `~/.config/appman/catalogs.json`
 
 ### Daemon
 
@@ -487,6 +491,24 @@ Already-installed apps are skipped unless `--reinstall` is set. Use a file produ
 
 
 
+### Catalog
+
+Manage official, personal, and remote application catalogs.
+
+```bash
+appman catalog list
+appman catalog enable|disable official|personal|<remote-id>
+appman catalog add <url> [--name ID]
+appman catalog remove <remote-id>
+appman catalog edit <remote-id> --name NAME --origin URL
+appman catalog move <remote-id> up|down
+appman catalog priority <remote-id> <n>
+appman catalog personal show|add|remove|edit|clear|export …
+appman catalog import ./catalog.json --as-personal
+```
+
+See [Application catalogs](#application-catalogs).
+
 ### Repair
 
 Fix install metadata so automatic updates work (source type, GitHub slug, asset pattern).
@@ -661,7 +683,7 @@ appman install <appname> --no-filter
 
 **Use a custom mirror in config:**
 ```ini
-# ~/.config/appman/v2/config.ini
+# ~/.config/appman/config.json
 Mirror = https://my-mirror.example.com/get-appimage/%s/core.json
 MirrorRoot = https://my-mirror.example.com/get-appimage
 ```
@@ -673,7 +695,7 @@ APPMAN_MIRROR=https://my-mirror.example.com/get-appimage/%s/core.json appman ins
 
 ## Configuration Reference
 
-Configuration file: `~/.config/appman/v2/config.ini`
+Configuration file: `~/.config/appman/config.json`
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -692,7 +714,7 @@ Run `appman init` to configure interactively.
 
 | Variable | Description |
 |----------|-------------|
-| `APPMAN_CONFIG_DIR` | Override config directory (default: `~/.config/appman/v2`) |
+| `APPMAN_CONFIG_DIR` | Override config directory (default: `~/.config/appman`) |
 | `APPMAN_DATA_DIR` | Override data directory (default: `~/.local/share/appman/v2`) |
 | `APPMAN_MIRROR` | Override catalog mirror URL template |
 | `APPMAN_MIRROR_ROOT` | Override catalog mirror root URL |
@@ -731,6 +753,65 @@ sudo pacman -S fuse2 xdg-utils systemd
 | i386/i686 | 386 | ✅ |
 | ARM 32-bit | arm | ✅ |
 | ARM 64-bit | arm64 | ✅ |
+
+
+## Application catalogs
+
+**Catalogs** are lists of apps used for **search** and **install by short name** (`appman install <appname>`).  
+They do **not** affect `appman install --github` / `--from <url>` or updates of already installed apps.
+
+### What is “official”?
+
+**official** is the built-in **AppImage catalog** — the public index behind `MirrorRoot` in config (by default the community AppImage index, e.g. appimage.github.io / g.srev.in).
+
+| Name | Meaning |
+|------|---------|
+| **official** | Remote AppImage catalog from config (`Mirror` / `MirrorRoot`). Thousands of apps. Can be turned off. |
+| **personal** | **Your** local catalog only (one file on disk). You add/remove apps; no uploads, no PRs. |
+| **remote** | Extra catalogs you attach (GitHub repo, HTTPS JSON, or local file). Any number. |
+
+You can run with only personal, only official, only remotes, or any mix.  
+If **all** are disabled, `search` and `install <name>` tell you how to enable them again.
+
+### Commands
+
+```bash
+appman catalog list                         # status + priority (PRI column)
+appman catalog enable official|personal|<remote-id>
+appman catalog disable official|personal|<remote-id>
+
+# Personal (local) — GitHub apps only
+appman catalog personal show
+appman catalog personal add <appname>       # must be installed from GitHub
+appman catalog personal remove <appname>
+appman catalog personal edit <appname> --slug owner/repo
+appman catalog personal edit <appname> --executable newname
+appman catalog personal clear [--yes]
+appman catalog personal export [file]
+
+# Remote catalogs
+appman catalog add <url|github-repo|path> [--name ID]
+appman catalog remove <remote-id>
+appman catalog update [remote-id]
+appman catalog edit <remote-id> --name NAME --origin URL
+appman catalog move <remote-id> up|down     # priority among remotes
+appman catalog priority <remote-id> <n>     # 1 = highest remote
+appman catalog import <url|path> [--as-personal] [--force]
+```
+
+After a normal (non-silent) install you may be asked:
+
+```text
+? Add <appname> to your personal app catalog? [y/N]
+```
+
+Install still works without any catalog:
+
+```bash
+appman install --github -f owner/repo <appname>
+appman install --from <url> --executable <appname>
+```
+
 
 ## Troubleshooting
 

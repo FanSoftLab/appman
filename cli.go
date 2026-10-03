@@ -16,6 +16,7 @@ import (
 	"github.com/AlecAivazis/survey/v2"
 
 	"appman/appimage"
+	"appman/catalog"
 	"appman/config"
 	"appman/daemon"
 	"appman/exceptions"
@@ -283,7 +284,7 @@ func setConfigValue(configPath, keyValue string) error {
 	if len(parts) != 2 {
 		return fmt.Errorf("invalid format, use key=value")
 	}
-	key := strings.ToLower(strings.TrimSpace(parts[0]))
+	key := normalizeConfigKey(parts[0])
 	value := strings.TrimSpace(parts[1])
 
 	cfg, err := config.NewAppmanConfig(configPath)
@@ -295,17 +296,17 @@ func setConfigValue(configPath, keyValue string) error {
 	switch key {
 	case "mirror":
 		cfg.Mirror = value
-	case "mirrorroot":
+	case "mirrorroot", "mirror_root":
 		cfg.MirrorRoot = value
-	case "localstore":
+	case "localstore", "local_store":
 		cfg.LocalStore = value
-	case "iconstore":
+	case "iconstore", "icon_store":
 		cfg.IconStore = value
-	case "indexstore":
+	case "indexstore", "index_store":
 		cfg.IndexStore = value
-	case "applicationstore":
+	case "applicationstore", "application_store":
 		cfg.ApplicationStore = value
-	case "customicontheme":
+	case "customicontheme", "custom_icon_theme":
 		cfg.CustomIconTheme = value == "true" || value == "1" || value == "yes"
 	case "integrate":
 		// Validate integrate value
@@ -314,7 +315,7 @@ func setConfigValue(configPath, keyValue string) error {
 			return fmt.Errorf("invalid integrate value: %q (must be: yes, no, or ask)", value)
 		}
 		cfg.Integrate = value
-	case "appimagesuffix":
+	case "appimagesuffix", "appimage_suffix":
 		cfg.AppImageSuffix = value
 	default:
 		validKeys := []string{"mirror", "mirrorroot", "localstore", "iconstore", "indexstore", "applicationstore", "customicontheme", "integrate", "appimagesuffix"}
@@ -936,4 +937,618 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 		return fmt.Errorf("%d app(s) failed to install", fail)
 	}
 	return nil
+}
+
+
+// ── Catalog commands ─────────────────────────────────────────
+
+func catalogManagerFromConfig() (*catalog.Manager, error) {
+	configPath, err := config.GetPath()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.NewAppmanConfig(configPath)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.NewManager(cfg.LocalStore)
+}
+
+func catalogListCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	officialCount := -1
+	if cfgPath, err := config.GetPath(); err == nil {
+		if cfg, err := config.NewAppmanConfig(cfgPath); err == nil {
+			officialCount = catalog.CountOfficialApps(cfg.MirrorRoot)
+		}
+	}
+	rows, err := m.StatusWithOfficialCount(officialCount)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\n%s  Application catalogs\n", tui.Blue("◆"))
+	fmt.Println(tui.Blue(strings.Repeat("─", 78)))
+	fmt.Printf("%-10s %-4s %-14s %6s %-10s %s\n", "SOURCE", "PRI", "ID", "APPS", "STATUS", "ORIGIN")
+	fmt.Println(strings.Repeat("─", 78))
+	remotePri := 0
+	for _, r := range rows {
+		st := "disabled"
+		if r.Enabled {
+			st = "enabled"
+		}
+		apps := "—"
+		if r.Apps >= 0 {
+			apps = fmt.Sprintf("%d", r.Apps)
+		}
+		origin := r.Origin
+		if len(origin) > 36 {
+			origin = origin[:33] + "..."
+		}
+		pri := "—"
+		if r.Source == "remote" {
+			remotePri++
+			pri = fmt.Sprintf("%d", remotePri)
+		} else if r.Source == "personal" {
+			pri = "0"
+		} else if r.Source == "official" {
+			pri = "last"
+		}
+		fmt.Printf("%-10s %-4s %-14s %6s %-10s %s\n", r.Source, pri, r.ID, apps, st, origin)
+	}
+	s, _ := m.Settings()
+	if !s.AnyEnabled() {
+		fmt.Printf("\n%s  All catalogs are disabled.\n", tui.Yellow("!"))
+	}
+	fmt.Printf("\n%s  Priority: personal (0) → remotes (1..) → official (last)\n", tui.Blue("ℹ"))
+	fmt.Printf("   Manage:  appman catalog enable|disable|add|remove|move|edit|personal …\n")
+	fmt.Printf("   Help:    appman catalog --help\n\n")
+	return nil
+}
+
+
+func catalogEnableCli(c *cli.Context) error {
+	target := c.Args().First()
+	if target == "" {
+		fmt.Printf("%s  Specify: official | personal | <remote-id>\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := m.Enable(target); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Enabled %s\n", tui.Green("✓"), tui.Yellow(target))
+	return nil
+}
+
+func catalogDisableCli(c *cli.Context) error {
+	target := c.Args().First()
+	if target == "" {
+		fmt.Printf("%s  Specify: official | personal | <remote-id>\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := m.Disable(target); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Disabled %s\n", tui.Green("✓"), tui.Yellow(target))
+	return nil
+}
+
+func catalogAddCli(c *cli.Context) error {
+	origin := c.Args().First()
+	if origin == "" {
+		fmt.Printf("%s  URL or path required.\n   Example: appman catalog add https://github.com/user/repo\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	meta, err := catalog.AddRemote(m.Paths, origin, c.String("name"), true)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s  Remote catalog added: %s\n   Origin: %s\n", tui.Green("✓"), tui.Yellow(meta.ID), meta.Origin)
+	return nil
+}
+
+func catalogRemoveRemoteCli(c *cli.Context) error {
+	id := c.Args().First()
+	if id == "" {
+		fmt.Printf("%s  Remote catalog id required.\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := catalog.RemoveRemote(m.Paths, id); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Removed remote catalog %s\n", tui.Green("✓"), tui.Yellow(id))
+	return nil
+}
+
+func catalogUpdateCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	s, err := m.Settings()
+	if err != nil {
+		return err
+	}
+	id := c.Args().First()
+	ids := []string{}
+	if id != "" {
+		ids = append(ids, id)
+	} else {
+		for _, r := range s.Remotes {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		fmt.Printf("%s  No remote catalogs to update.\n", tui.Blue("ℹ"))
+		return nil
+	}
+	for _, id := range ids {
+		if err := catalog.UpdateRemote(m.Paths, id); err != nil {
+			fmt.Printf("%s  %s: %s\n", tui.Red("✗"), id, err.Error())
+			continue
+		}
+		fmt.Printf("%s  Updated %s\n", tui.Green("✓"), tui.Yellow(id))
+	}
+	return nil
+}
+
+func catalogImportCli(c *cli.Context) error {
+	origin := c.Args().First()
+	if origin == "" {
+		fmt.Printf("%s  URL or path required.\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if c.Bool("as-personal") {
+		added, skipped, err := catalog.ImportIntoPersonal(m.Paths, origin, c.Bool("force"))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s  Imported into personal catalog: %d added, %d skipped\n",
+			tui.Green("✓"), added, skipped)
+		return nil
+	}
+	meta, err := catalog.AddRemote(m.Paths, origin, c.String("name"), true)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s  Imported as remote catalog %s\n", tui.Green("✓"), tui.Yellow(meta.ID))
+	return nil
+}
+
+func catalogPersonalShowCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	doc, err := catalog.LoadPersonal(m.Paths)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\n%s  Personal catalog (%d apps)\n", tui.Blue("◆"), len(doc.Apps))
+	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
+	if len(doc.Apps) == 0 {
+		fmt.Printf("%s  Empty. Add with: appman catalog personal add <appname>\n\n", tui.Blue("ℹ"))
+		return nil
+	}
+	for _, e := range doc.Apps {
+		src := e.Source.Type
+		if e.Source.Slug != "" {
+			src += ":" + e.Source.Slug
+		} else if e.Source.URL != "" {
+			src += ":" + e.Source.URL
+		}
+		fmt.Printf("  %s  %s\n", tui.Yellow(e.Executable), src)
+	}
+	fmt.Println()
+	return nil
+}
+
+func catalogPersonalAddCli(c *cli.Context) error {
+	name := c.Args().First()
+	slug := strings.TrimSpace(c.String("slug"))
+	execName := strings.TrimSpace(c.String("executable"))
+	if execName == "" {
+		execName = name
+	}
+
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	_ = catalog.EnsurePersonalExists(m.Paths)
+
+	var entry catalog.Entry
+	if slug != "" {
+		if strings.Count(slug, "/") != 1 {
+			fmt.Printf("%s  --slug must be owner/repo\n", tui.Red("✗"))
+			return nil
+		}
+		if execName == "" {
+			parts := strings.Split(slug, "/")
+			execName = parts[len(parts)-1]
+		}
+		entry = catalog.Entry{
+			ID:         execName,
+			Name:       execName,
+			Executable: execName,
+			Source:     catalog.Source{Type: "github", Slug: slug},
+		}
+	} else if name != "" {
+		entry, err = entryFromInstalled(name)
+		if err != nil {
+			fmt.Printf("%s  %s\n   Tip: appman catalog personal add --slug owner/repo [-e name]\n", tui.Red("✗"), err.Error())
+			return nil
+		}
+	} else {
+		fmt.Printf("%s  Specify installed app name or --slug owner/repo\n", tui.Red("✗"))
+		return nil
+	}
+
+	if err := catalog.PersonalAdd(m.Paths, entry); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Added %s (GitHub %s) to personal catalog\n",
+		tui.Green("✓"), tui.Yellow(entry.Executable), tui.Blue(entry.Source.Slug))
+	return nil
+}
+
+
+func catalogPersonalRemoveCli(c *cli.Context) error {
+	name := c.Args().First()
+	if name == "" {
+		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := catalog.PersonalRemove(m.Paths, name); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Removed %s from personal catalog\n", tui.Green("✓"), tui.Yellow(name))
+	return nil
+}
+
+func catalogPersonalClearCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if !c.Bool("yes") {
+		fmt.Printf("%s  Clear entire personal catalog? [y/N] ", tui.Blue("?"))
+		var line string
+		_, _ = fmt.Scanln(&line)
+		line = strings.TrimSpace(strings.ToLower(line))
+		if line != "y" && line != "yes" {
+			fmt.Printf("%s  Cancelled.\n", tui.Yellow("ℹ"))
+			return nil
+		}
+	}
+	if err := catalog.PersonalClear(m.Paths); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Personal catalog cleared\n", tui.Green("✓"))
+	return nil
+}
+
+func catalogPersonalExportCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	doc, err := catalog.LoadPersonal(m.Paths)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	out := c.Args().First()
+	if out == "" || out == "-" {
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+	if err := os.WriteFile(out, data, 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Wrote personal catalog → %s\n", tui.Green("✓"), tui.Blue(out))
+	return nil
+}
+
+func entryFromInstalled(name string) (catalog.Entry, error) {
+	configPath, err := config.GetPath()
+	if err != nil {
+		return catalog.Entry{}, err
+	}
+	cfg, err := config.NewAppmanConfig(configPath)
+	if err != nil {
+		return catalog.Entry{}, err
+	}
+	apps, err := appimage.List(*cfg)
+	if err != nil {
+		return catalog.Entry{}, err
+	}
+	for _, a := range apps {
+		if !strings.EqualFold(a.Executable, name) {
+			continue
+		}
+		// Personal catalog accepts GitHub-sourced apps only
+		if a.Source.Identifier != appimage.SourceGitHub {
+			return catalog.Entry{}, fmt.Errorf(
+				"%s was not installed from GitHub — personal catalog only accepts GitHub apps (use: appman install --github -f owner/repo %s)",
+				name, name)
+		}
+		slug := strings.TrimSpace(a.Source.Meta.Slug)
+		if slug == "" || strings.Count(slug, "/") != 1 {
+			return catalog.Entry{}, fmt.Errorf(
+				"%s has no valid GitHub slug — run: appman repair %s --github -f owner/repo",
+				name, name)
+		}
+		return catalog.Entry{
+			ID:         a.Executable,
+			Name:       a.Executable,
+			Executable: a.Executable,
+			Version:    a.Version,
+			Integrated: a.Integrated,
+			Source:     catalog.Source{Type: "github", Slug: slug},
+		}, nil
+	}
+	return catalog.Entry{}, fmt.Errorf("%s is not installed — install it first", name)
+}
+
+
+func catalogEditRemoteCli(c *cli.Context) error {
+	id := c.Args().First()
+	if id == "" {
+		fmt.Printf("%s  Remote id required.\n   Example: appman catalog edit mycat --origin https://...\n", tui.Red("✗"))
+		return nil
+	}
+	name, origin := c.String("name"), c.String("origin")
+	if name == "" && origin == "" {
+		fmt.Printf("%s  Specify --name and/or --origin.\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := m.EditRemote(id, name, origin); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Updated remote catalog %s\n", tui.Green("✓"), tui.Yellow(id))
+	return nil
+}
+
+func catalogMoveCli(c *cli.Context) error {
+	id := c.Args().First()
+	dir := strings.ToLower(c.Args().Get(1))
+	if id == "" || (dir != "up" && dir != "down") {
+		fmt.Printf("%s  Usage: appman catalog move <remote-id> up|down\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	delta := 1
+	if dir == "up" {
+		delta = -1
+	}
+	if err := m.MoveRemote(id, delta); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Moved %s %s\n", tui.Green("✓"), tui.Yellow(id), dir)
+	return nil
+}
+
+func catalogPriorityCli(c *cli.Context) error {
+	id := c.Args().First()
+	posStr := c.Args().Get(1)
+	if id == "" || posStr == "" {
+		fmt.Printf("%s  Usage: appman catalog priority <remote-id> <n>\n", tui.Red("✗"))
+		return nil
+	}
+	var pos int
+	if _, err := fmt.Sscanf(posStr, "%d", &pos); err != nil || pos < 1 {
+		fmt.Printf("%s  Position must be a positive integer.\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := m.SetRemotePriority(id, pos); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Set %s priority to %d\n", tui.Green("✓"), tui.Yellow(id), pos)
+	return nil
+}
+
+func catalogPersonalEditCli(c *cli.Context) error {
+	name := c.Args().First()
+	if name == "" {
+		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		return nil
+	}
+	slug, exec := c.String("slug"), c.String("executable")
+	if slug == "" && exec == "" {
+		fmt.Printf("%s  Specify --slug owner/repo and/or --executable NAME\n", tui.Red("✗"))
+		return nil
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if err := catalog.PersonalEdit(m.Paths, name, slug, exec); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Updated personal entry %s\n", tui.Green("✓"), tui.Yellow(name))
+	return nil
+}
+
+
+func catalogTargetArg(c *cli.Context, defaultPersonal bool) string {
+	// last arg if looks like catalog id, else personal
+	args := c.Args().Slice()
+	if len(args) == 0 {
+		if defaultPersonal {
+			return catalog.IDPersonal
+		}
+		return catalog.IDPersonal
+	}
+	// for add: optional target as first arg when not a flag
+	a := strings.TrimSpace(args[0])
+	if a == "" || a == catalog.IDPersonal {
+		return catalog.IDPersonal
+	}
+	// if first arg contains / it is not a catalog id
+	if strings.Contains(a, "/") {
+		return catalog.IDPersonal
+	}
+	return a
+}
+
+func catalogAppsListCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	id := c.Args().First()
+	if id == "" {
+		id = catalog.IDPersonal
+	}
+	doc, err := catalog.LoadCatalogApps(m.Paths, id)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\n%s  Catalog %s — %d app(s)\n", tui.Blue("◆"), tui.Yellow(id), len(doc.Apps))
+	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
+	if len(doc.Apps) == 0 {
+		fmt.Printf("%s  Empty. Add: appman catalog apps add --slug owner/repo\n\n", tui.Blue("ℹ"))
+		return nil
+	}
+	for _, e := range doc.Apps {
+		fmt.Printf("  %-20s  github:%s\n", e.Executable, e.Source.Slug)
+	}
+	fmt.Println()
+	return nil
+}
+
+func catalogAppsAddCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	st, err := m.Settings()
+	if err != nil {
+		return err
+	}
+	id := c.Args().First()
+	if id == "" {
+		id = catalog.IDPersonal
+	}
+	slug := c.String("slug")
+	execName := c.String("executable")
+	if err := catalog.CatalogAddApp(m.Paths, st, id, slug, execName); err != nil {
+		return err
+	}
+	if execName == "" {
+		parts := strings.Split(slug, "/")
+		execName = parts[len(parts)-1]
+	}
+	fmt.Printf("%s  Added %s → catalog %s\n", tui.Green("✓"), tui.Yellow(execName), tui.Blue(id))
+	return nil
+}
+
+func catalogAppsRemoveCli(c *cli.Context) error {
+	name := c.Args().First()
+	if name == "" {
+		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		return nil
+	}
+	id := c.Args().Get(1)
+	if id == "" {
+		id = catalog.IDPersonal
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	st, err := m.Settings()
+	if err != nil {
+		return err
+	}
+	if err := catalog.CatalogRemoveApp(m.Paths, st, id, name); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Removed %s from %s\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(id))
+	return nil
+}
+
+func catalogAppsEditCli(c *cli.Context) error {
+	name := c.Args().First()
+	if name == "" {
+		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		return nil
+	}
+	id := c.Args().Get(1)
+	if id == "" {
+		id = catalog.IDPersonal
+	}
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	st, err := m.Settings()
+	if err != nil {
+		return err
+	}
+	if err := catalog.CatalogEditApp(m.Paths, st, id, name, c.String("slug"), c.String("executable")); err != nil {
+		return err
+	}
+	fmt.Printf("%s  Updated %s in %s\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(id))
+	return nil
+}
+
+
+// normalizeConfigKey lowercases and strips _/- so AppImageSuffix / appimage_suffix match.
+func normalizeConfigKey(key string) string {
+	key = strings.TrimSpace(key)
+	var b strings.Builder
+	for _, r := range key {
+		switch {
+		case r == '_' || r == '-' || r == ' ':
+			continue
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r + ('a' - 'A'))
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

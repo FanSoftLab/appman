@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"appman/catalog"
 	"appman/config"
 	"appman/exceptions"
 	"appman/index"
@@ -199,6 +200,20 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		pendingCleanup = []string{}
 	}
 
+	// Ensure executable name (GitHub-only --from can leave it empty)
+	if strings.TrimSpace(options.Executable) == "" {
+		if options.Name != "" {
+			options.Executable = options.Name
+		} else if sourceSlug != "" {
+			parts := strings.Split(strings.Trim(sourceSlug, "/"), "/")
+			options.Executable = parts[len(parts)-1]
+			options.Name = options.Executable
+		}
+	}
+	if strings.TrimSpace(options.Name) == "" {
+		options.Name = options.Executable
+	}
+
 	app := buildAppImage(targetAppImagePath, options, sourceIdentifier, sourceSlug, result.Version, result.UpdatedAt)
 	// Remember asset filename + pattern so automatic updates pick the same variant/arch
 	if result.Asset.Name != "" {
@@ -261,10 +276,73 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		}
 		fmt.Println()
 		fmt.Printf("   Location: %s\n", app.Filepath)
+		maybeOfferPersonalCatalog(app, config)
 	}
 
 	return nil
 }
+
+
+// maybeOfferPersonalCatalog asks to add a GitHub-sourced app to the personal catalog.
+// Only GitHub installs are offered (not direct URL / local file / official catalog-only).
+func maybeOfferPersonalCatalog(app *AppImage, cfg config.Store) {
+	if app == nil {
+		return
+	}
+	// Display / index name
+	name := strings.TrimSpace(app.Executable)
+	if name == "" && app.Source.Meta.Slug != "" {
+		parts := strings.Split(app.Source.Meta.Slug, "/")
+		name = parts[len(parts)-1]
+	}
+	if name == "" {
+		return
+	}
+
+	// Personal catalog: GitHub only
+	if app.Source.Identifier != SourceGitHub {
+		return
+	}
+	slug := strings.TrimSpace(app.Source.Meta.Slug)
+	if slug == "" || strings.Count(slug, "/") != 1 {
+		return
+	}
+
+	m, err := catalog.NewManager(cfg.LocalStore)
+	if err != nil {
+		return
+	}
+	s, err := m.Settings()
+	if err != nil || !s.PersonalEnabled {
+		return
+	}
+	if catalog.PersonalContains(m.Paths, name) {
+		return
+	}
+
+	fmt.Printf("%s  Add %s to your personal app catalog? [y/N] ", tui.Blue("?"), tui.Yellow(name))
+	var line string
+	_, _ = fmt.Scanln(&line)
+	line = strings.TrimSpace(strings.ToLower(line))
+	if line != "y" && line != "yes" {
+		return
+	}
+
+	entry := catalog.Entry{
+		ID:         name,
+		Name:       name,
+		Executable: name,
+		Version:    app.Version,
+		Integrated: app.Integrated,
+		Source:     catalog.Source{Type: "github", Slug: slug},
+	}
+	if err := catalog.PersonalAdd(m.Paths, entry); err != nil {
+		fmt.Printf("%s  Could not update personal catalog: %s\n", tui.Yellow("!"), err.Error())
+		return
+	}
+	fmt.Printf("%s  Added %s (GitHub %s) to personal catalog\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(slug))
+}
+
 
 func fetchAsset(ctx context.Context, options types.InstallOptions, config config.Store) (types.InstallResult, string, string, error) {
 	result := types.InstallResult{}
@@ -298,6 +376,58 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 		sourceSlug = options.From
 		sourceIdentifier = SourceGitHub
 	case options.From == "":
+		// 1) Personal / remote user catalogs (if enabled)
+		if m, merr := catalog.NewManager(config.LocalStore); merr == nil {
+			if st, serr := m.Settings(); serr == nil {
+				if resolved, ok := catalog.Resolve(m.Paths, st, options.Name); ok {
+					h := catalog.ToInstallHints(resolved.Entry)
+					fmt.Printf("%s  Found in catalog %s\n", tui.Blue("ℹ"), tui.Yellow(resolved.Catalog))
+					if h.Executable != "" {
+						options.Executable = h.Executable
+						options.Name = h.Name
+					}
+					if h.Version != "" && options.Version == "" {
+						options.Version = h.Version
+					}
+					if h.FromGithub {
+						options.FromGithub = true
+						options.From = h.From
+						result, err = index.GitHubSurveyUserReleases(ctx, options, config)
+						sourceSlug = h.From
+						sourceIdentifier = SourceGitHub
+						break
+					}
+					if h.From != "" {
+						options.From = h.From
+						result.Asset, sourceSlug, err = prepareDirectURLAsset(options, h.From)
+						sourceIdentifier = SourceDirectURL
+						if options.Version != "" {
+							result.Version = options.Version
+						}
+						break
+					}
+					// type catalog → fall through to official by name
+					options.Name = h.Name
+				} else if !st.OfficialEnabled {
+					// No user-catalog hit and official disabled
+					if !st.AnyEnabled() {
+						return result, sourceIdentifier, sourceSlug, fmt.Errorf("%s", catalog.NoCatalogsMessage())
+					}
+					return result, sourceIdentifier, sourceSlug, fmt.Errorf(
+						"%q not found in enabled catalogs (official catalog is disabled)\n   Enable: appman catalog enable official\n   Or: appman install --github -f owner/repo %s",
+						options.Name, options.Name)
+				}
+			}
+		}
+
+		// 2) Official AppImage catalog
+		if m, merr := catalog.NewManager(config.LocalStore); merr == nil {
+			if st, serr := m.Settings(); serr == nil && !st.OfficialEnabled {
+				return result, sourceIdentifier, sourceSlug, fmt.Errorf(
+					"official catalog is disabled and %q was not found in personal/remote catalogs",
+					options.Name)
+			}
+		}
 		sourceIdentifier = SourceAppmanIndex
 		sourceSlug = options.Name
 		result, err = index.AppmanSurveyUserReleases(ctx, options, config)
@@ -316,6 +446,12 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 			}
 		}
 	default:
+		fromTrim := strings.TrimSpace(options.From)
+		if strings.HasPrefix(fromTrim, "-") {
+			return result, sourceIdentifier, sourceSlug, fmt.Errorf(
+				"%q looks like a flag, not a URL — example: appman install --github -f owner/repo <appname>",
+				options.From)
+		}
 		sourceIdentifier = SourceDirectURL
 		sourceSlug = options.From
 		result.Asset, sourceSlug, err = prepareDirectURLAsset(options, sourceSlug)
@@ -943,7 +1079,7 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 		if zerr == nil || errors.Is(zerr, exceptions.ErrUpToDate) {
 			return updated, zerr
 		}
-		logger.Warnf("AppImageUpdate failed (%v); falling back to source update", zerr)
+		logger.Warnf("AppImageUpdate failed (%s); falling back to source update", zerr.Error())
 		// reload app in case partial state
 		if reloaded, lerr := loadAppFromIndex(options, config); lerr == nil && reloaded != nil {
 			app = reloaded

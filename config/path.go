@@ -1,10 +1,4 @@
-// Package config handles appman configuration management.
-// It provides functionality to load, create, and interactively configure appman settings
-// including AppImage storage paths, mirror URLs, icon themes, and desktop integration preferences.
-//
-// Configuration is stored as an INI file in the XDG config directory (~/.config/appman/config.ini).
-// The package supports migration from older configuration versions and provides
-// an interactive setup wizard for first-time users.
+// Package config path helpers.
 package config
 
 import (
@@ -13,24 +7,20 @@ import (
 	"github.com/adrg/xdg"
 )
 
-// GetPath returns the path to the appman configuration file.
-// It first checks the APPMAN_CONFIG environment variable, then falls back to the
-// XDG-compliant configuration path (~/.config/appman/config.ini).
+// GetPath returns the path to the appman configuration JSON file.
+// Checks APPMAN_CONFIG, then XDG path ~/.config/appman/config.json.
 func GetPath() (string, error) {
-	// get configuration path
 	logger.Debug("Get configuration path")
 
-	appmanXdgCompliantConfigPath, err := xdg.ConfigFile("appman/config.ini")
+	xdgPath, err := xdg.ConfigFile("appman/config.json")
 	if err != nil {
 		return "", err
 	}
 
-	appmanConfigPath := os.Getenv("APPMAN_CONFIG")
-	if appmanConfigPath == "" {
-		logger.Debug("Didn't find $APPMAN_CONFIG. Fallback to XDG")
-
-		appmanConfigPath = appmanXdgCompliantConfigPath
+	if p := os.Getenv("APPMAN_CONFIG"); p != "" {
+		return p, nil
 	}
 
-	return appmanConfigPath, nil
+	logger.Debug("Didn't find $APPMAN_CONFIG. Fallback to XDG")
+	return xdgPath, nil
 }

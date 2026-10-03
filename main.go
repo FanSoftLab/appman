@@ -95,7 +95,11 @@ func handleCLIError(app *cli.App, err error) {
 	}
 
 	fmt.Fprintf(os.Stderr, "%s  %s\n", tui.Red("✗"), errMsg)
-	logger.Errorf("Command failed: %v", err)
+	if strings.Contains(errMsg, "no candidate") || strings.Contains(errMsg, "not found in enabled catalogs") {
+		logger.Warnf("Command failed: %v", err)
+	} else {
+		logger.Errorf("Command failed: %v", err)
+	}
 	os.Exit(1)
 }
 
@@ -157,6 +161,7 @@ func buildCommands() []*cli.Command {
 		buildInfoCommand(),
 		buildHistoryCommand(),
 		buildRepairCommand(),
+		buildCatalogCommand(),
 		buildConfigCommand(),
 		buildDaemonCommand(),
 	}
@@ -515,7 +520,7 @@ func buildConfigCommand() *cli.Command {
 		Usage:   "Show or change appman configuration",
 		Action:  configCliContextWrapper,
 		Aliases: []string{"cfg"},
-		Description: `View and edit appman settings stored in ~/.config/appman/config.ini.
+		Description: `View and edit appman settings stored in ~/.config/appman/config.json.
 
 CONFIGURATION KEYS:
    mirror             Catalog mirror URL template (must contain %s for the app name)
@@ -548,6 +553,162 @@ NOTES:
 			&cli.BoolFlag{Name: "show", Usage: "Show current configuration (default action)", Aliases: []string{"s"}},
 			&cli.StringFlag{Name: "set", Usage: "Set a value (format: key=value)", Aliases: []string{"S"}},
 			&cli.BoolFlag{Name: "reset", Usage: "Reset all settings to defaults", Aliases: []string{"r"}},
+		},
+	}
+}
+
+
+func buildCatalogCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "catalog",
+		Usage: "Manage application catalogs (official, personal, remote)",
+		Description: `Catalogs are used for "appman search" and "appman install <name>".
+
+TYPES
+  official   Public AppImage index (MirrorRoot in config). Can be disabled.
+  personal   Your local catalog (one file). GitHub apps only. No upload/PR.
+  remote     Extra catalogs from GitHub / HTTPS URL / local JSON (any number).
+             Order in "catalog list" = search/install priority among remotes
+             (after personal, before official).
+
+PRIORITY (install / search by name)
+  1. personal
+  2. remotes (top of list first)
+  3. official (if enabled)
+
+ENABLE / DISABLE
+  appman catalog enable official|personal|<remote-id>
+  appman catalog disable official|personal|<remote-id>
+
+REMOTE
+  appman catalog add <url|github-repo|path> [--name ID]
+  appman catalog remove <remote-id>
+  appman catalog update [remote-id]
+  appman catalog edit <remote-id> [--name NAME] [--origin URL]
+  appman catalog move <remote-id> up|down
+  appman catalog priority <remote-id> <n>   # 1 = highest among remotes
+
+PERSONAL (GitHub installs only)
+  appman catalog personal show
+  appman catalog personal add <appname>
+  appman catalog personal add --slug owner/repo [-e name]
+  appman catalog personal remove <appname>
+  appman catalog personal edit <appname> --slug owner/repo
+  appman catalog personal clear [--yes]
+  appman catalog personal export [file]
+
+IMPORT
+  appman catalog import <url|path>              # as remote
+  appman catalog import <url|path> --as-personal [--force]
+
+When ALL catalogs are disabled, search and install-by-name explain how to re-enable.
+Install with --github / --from still works without catalogs.`,
+		Subcommands: []*cli.Command{
+			{Name: "list", Aliases: []string{"ls", "status"}, Usage: "List catalogs, status, and remote priority order", Action: catalogListCli},
+			{Name: "enable", Usage: "Enable official, personal, or a remote catalog", ArgsUsage: "<official|personal|remote-id>", Action: catalogEnableCli},
+			{Name: "disable", Usage: "Disable official, personal, or a remote catalog", ArgsUsage: "<official|personal|remote-id>", Action: catalogDisableCli},
+			{
+				Name: "add", Usage: "Add a remote catalog (URL, GitHub repo, or local JSON)", ArgsUsage: "<url|path>",
+				Flags: []cli.Flag{&cli.StringFlag{Name: "name", Usage: "Local id/name"}},
+				Action: catalogAddCli,
+			},
+			{Name: "remove", Aliases: []string{"rm"}, Usage: "Remove a remote catalog", ArgsUsage: "<remote-id>", Action: catalogRemoveRemoteCli},
+			{Name: "update", Usage: "Refresh remote catalog cache from origin", ArgsUsage: "[remote-id]", Action: catalogUpdateCli},
+			{
+				Name: "edit", Usage: "Edit a remote catalog name or origin URL", ArgsUsage: "<remote-id>",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "name", Usage: "Display name"},
+					&cli.StringFlag{Name: "origin", Usage: "New origin URL / path (re-fetches)"},
+				},
+				Action: catalogEditRemoteCli,
+			},
+			{
+				Name: "move", Usage: "Change remote priority (up = higher, earlier in list)", ArgsUsage: "<remote-id> <up|down>",
+				Action: catalogMoveCli,
+			},
+			{
+				Name: "priority", Usage: "Set remote priority position (1 = highest among remotes)", ArgsUsage: "<remote-id> <n>",
+				Action: catalogPriorityCli,
+			},
+			{
+				Name: "import", Usage: "Import catalog JSON as remote or into personal", ArgsUsage: "<url|path>",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{Name: "as-personal", Usage: "Merge into personal catalog"},
+					&cli.BoolFlag{Name: "force", Usage: "Overwrite existing personal entries"},
+					&cli.StringFlag{Name: "name", Usage: "Name when adding as remote"},
+				},
+				Action: catalogImportCli,
+			},
+			{
+				Name:  "apps",
+				Usage: "Add/remove/edit apps in personal or local-file catalogs",
+				Description: `Manage application entries in a local catalog.
+
+Target catalog:
+  personal     default local catalog
+  <remote-id>  only if that remote was added from a local path / file://
+
+Examples:
+  appman catalog apps list
+  appman catalog apps list personal
+  appman catalog apps add --slug usebruno/bruno
+  appman catalog apps add personal --slug owner/repo -e myname
+  appman catalog apps remove bruno
+  appman catalog apps edit bruno --slug owner/repo`,
+				Subcommands: []*cli.Command{
+					{
+						Name: "list", Aliases: []string{"ls", "show"}, Usage: "List apps in a local catalog",
+						ArgsUsage: "[personal|remote-id]", Action: catalogAppsListCli,
+					},
+					{
+						Name: "add", Usage: "Add GitHub app entry", ArgsUsage: "[personal|remote-id]",
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "slug", Required: true, Usage: "GitHub owner/repo"},
+							&cli.StringFlag{Name: "executable", Aliases: []string{"e"}, Usage: "Local name (default: repo name)"},
+						},
+						Action: catalogAppsAddCli,
+					},
+					{
+						Name: "remove", Aliases: []string{"rm"}, Usage: "Remove app entry",
+						ArgsUsage: "<appname> [personal|remote-id]", Action: catalogAppsRemoveCli,
+					},
+					{
+						Name: "edit", Usage: "Edit app entry", ArgsUsage: "<appname> [personal|remote-id]",
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "slug", Usage: "GitHub owner/repo"},
+							&cli.StringFlag{Name: "executable", Aliases: []string{"e"}, Usage: "Rename"},
+						},
+						Action: catalogAppsEditCli,
+					},
+				},
+			},
+			{
+				Name:  "personal",
+				Usage: "Manage your personal catalog (GitHub apps only)",
+				Subcommands: []*cli.Command{
+					{Name: "show", Aliases: []string{"list", "ls"}, Usage: "Show personal catalog apps", Action: catalogPersonalShowCli},
+					{Name: "add", Usage: "Add app (installed name or --slug owner/repo)", ArgsUsage: "[appname]",
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "slug", Usage: "GitHub owner/repo (required if app not installed from GitHub)"},
+							&cli.StringFlag{Name: "executable", Aliases: []string{"e"}, Usage: "Local name (default: repo name)"},
+						},
+						Action: catalogPersonalAddCli},
+					{Name: "remove", Aliases: []string{"rm"}, Usage: "Remove app", ArgsUsage: "<appname>", Action: catalogPersonalRemoveCli},
+					{
+						Name: "edit", Usage: "Edit entry (GitHub slug / executable name)", ArgsUsage: "<appname>",
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "slug", Usage: "GitHub owner/repo"},
+							&cli.StringFlag{Name: "executable", Aliases: []string{"e"}, Usage: "Rename executable/id"},
+						},
+						Action: catalogPersonalEditCli,
+					},
+					{
+						Name: "clear", Usage: "Remove all apps", Action: catalogPersonalClearCli,
+						Flags: []cli.Flag{&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Skip confirmation"}},
+					},
+					{Name: "export", Usage: "Write personal catalog JSON", ArgsUsage: "[file]", Action: catalogPersonalExportCli},
+				},
+			},
 		},
 	}
 }

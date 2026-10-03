@@ -7,8 +7,8 @@ import (
 
 // ExampleNewAppmanDefaultConfig demonstrates creating a default configuration.
 func ExampleNewAppmanDefaultConfig() {
-	cfg := NewAppmanDefaultConfig()
-	_ = cfg // Use cfg for configuration
+	cfg, _ := NewAppmanDefaultConfig()
+	_ = cfg
 	// Output:
 	// cfg.LocalStore: /home/user/.local/applications
 	// cfg.IconStore: /home/user/.local/applications/icons
@@ -16,29 +16,23 @@ func ExampleNewAppmanDefaultConfig() {
 	// cfg.Mirror: https://g.srev.in/get-appimage/%s/core.json
 }
 
-// ExampleNewAppmanConfig demonstrates loading configuration from a file.
+// ExampleNewAppmanConfig demonstrates loading configuration from a JSON file.
 func ExampleNewAppmanConfig() {
-	// Create a temporary config file for testing
 	tmpDir, err := os.MkdirTemp("", "appman-config-test")
 	if err != nil {
 		return
 	}
-
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	configPath := filepath.Join(tmpDir, "config.ini")
-
-	// Write a sample config
-	sampleConfig := `[Appman]
-Version = 2
-Mirror = https://custom.example.com/%s/core.json
-LocalStore = /custom/path
-Integrate = yes
+	configPath := filepath.Join(tmpDir, "config.json")
+	sampleConfig := `{
+  "version": 1,
+  "mirror": "https://custom.example.com/%s/core.json",
+  "local_store": "/custom/path",
+  "integrate": "yes"
+}
 `
-
-	// Test file - permissions not security critical (G306 false positive)
-	err = os.WriteFile(configPath, []byte(sampleConfig), 0o644) //nolint:gosec // G306: test file permissions not security critical
-	if err != nil {
+	if err := os.WriteFile(configPath, []byte(sampleConfig), 0o644); err != nil {
 		return
 	}
 
@@ -46,8 +40,7 @@ Integrate = yes
 	if err != nil {
 		return
 	}
-
-	_ = cfg // Use cfg
+	_ = cfg
 	// Output:
 	// cfg.Mirror: https://custom.example.com/%s/core.json
 	// cfg.LocalStore: /custom/path

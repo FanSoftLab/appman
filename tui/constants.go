@@ -29,7 +29,8 @@ func AppHelpTemplate() string {
    import          Install apps from an export JSON file
    info            Show detailed metadata for one app
    history, hist   Install/update history (all apps or one app)
-   search          Search the AppImage catalog
+   search          Search enabled catalogs (official / personal / remote)
+   catalog         Manage catalogs (enable, priority, personal, remote)
    repair          Fix source metadata so automatic updates work
    config, cfg     Show or change configuration
    daemon, d       Background update checker (optional systemd unit)
@@ -91,9 +92,21 @@ func AppHelpTemplate() string {
    appman search --name <appname>
    appman repair
    appman repair <appname> --github --from <owner>/<repo>
+   appman catalog list
+   appman catalog personal add <appname>
    appman config
    appman config --set integrate=yes
    appman config --set localstore=~/AppImages
+
+%s
+   official     Public AppImage index (MirrorRoot) — enable/disable
+   personal     Your local GitHub-app list — add/remove/edit/clear
+   remote       Extra JSON catalogs — add/remove/edit/move priority
+   Priority:    personal → remotes (list order) → official
+   appman catalog list
+   appman catalog enable|disable official|personal|<id>
+   appman catalog add <url>   |  remove <id>  |  move <id> up|down
+   appman catalog personal add|remove|edit <appname>
 
 %s
    integrate     yes | no | ask   (default: ask)  desktop shortcuts / icons
@@ -109,6 +122,7 @@ func AppHelpTemplate() string {
    Update one:     appman update <appname>
    Update all:     appman upgrade
    Export list:    appman export apps.json
+   Catalogs:       appman catalog list
    Import list:    appman import apps.json [--latest]
    Command help:   appman <command> --help
 `,
@@ -121,6 +135,7 @@ func AppHelpTemplate() string {
 		Yellow("INSTALL"),
 		Yellow("UPDATE"),
 		Yellow("MANAGE"),
+		Yellow("CATALOGS"),
 		Yellow("CONFIGURATION"),
 		Yellow("QUICK REFERENCE"),
 	)
