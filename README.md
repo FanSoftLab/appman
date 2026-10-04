@@ -36,11 +36,6 @@ Both projects are released under the **MIT License**. Forking, renaming, and red
 
 Appman is a command-line package manager for AppImages on Linux. It installs, updates, and manages AppImages from multiple sources — the AppImage catalog (appimage.github.io), GitHub releases, direct URLs, and local files — while handling desktop integration (icons, .desktop files, symlinks) automatically.
 
-## Demo
-
-![Appman Installing Firefox](assets/zap-firefox-install.gif)
-
-*Installing Firefox with `appman install <appname>`*
 
 ## Table of Contents
 
