@@ -399,8 +399,8 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		tags = append(tags, *releases[k].TagName)
 	}
 
-	if tags == nil {
-		return types.InstallResult{}, errors.New("no release found")
+	if len(tags) == 0 {
+		return types.InstallResult{}, fmt.Errorf("no releases found for %s/%s", owner, repo)
 	}
 
 	// Loop to allow going back from asset selection to release selection
@@ -424,9 +424,24 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		var assets []string
 
 		for i := range release.Assets {
-			if strings.HasSuffix(*release.Assets[i].Name, ".AppImage") || strings.HasSuffix(*release.Assets[i].Name, ".appimage") {
-				assets = append(assets, *release.Assets[i].Name)
+			if release.Assets[i].Name == nil {
+				continue
 			}
+			name := *release.Assets[i].Name
+			if strings.HasSuffix(strings.ToLower(name), ".appimage") {
+				assets = append(assets, name)
+			}
+		}
+
+		if len(assets) == 0 {
+			// No AppImage in this release — offer to pick another release
+			fmt.Printf("!  Release %s has no AppImage assets.\n", releaseUserResponse)
+			if options.SelectFirst || options.Silent {
+				return types.InstallResult{}, fmt.Errorf(
+					"release %s has no AppImage assets in %s/%s",
+					releaseUserResponse, owner, repo)
+			}
+			continue // back to release selection
 		}
 
 		// Asset selection loop - can go back to release selection
