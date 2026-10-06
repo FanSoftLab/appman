@@ -13,16 +13,8 @@
 .vscode
 
 # Build output
-dist
-.buildout
-
-# Build scripts
-Dockerfile.build
-build.sh
-
-# Test files
-*_test.go
-scripts/test.sh
+dist/
+.buildout/
 
 # CI
 .gitlab-ci.yml
@@ -52,5 +44,3 @@ desktop.go
 *.tmp
 *.swp
 *~
-
-dist/*
