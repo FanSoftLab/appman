@@ -600,7 +600,8 @@ PERSONAL (same catalog; shortcuts)
   appman catalog personal add --slug owner/repo [-e name]
   appman catalog personal add <installed-github-app>
   appman catalog personal remove <appname>
-  appman catalog personal edit <appname> --slug owner/repo
+  appman catalog personal edit --summary "..." --categories "Office,Utility"
+  appman catalog personal edit --slug owner/repo --homepage https://...
   appman catalog personal clear [--yes]
   appman catalog personal export [file]
 
@@ -680,10 +681,18 @@ Examples:
 						ArgsUsage: "<appname> [personal|remote-id]", Action: catalogAppsRemoveCli,
 					},
 					{
-						Name: "edit", Usage: "Edit app entry", ArgsUsage: "<appname> [personal|remote-id]",
+						Name: "edit", Usage: "Edit app entry (summary, categories, slug, …)", ArgsUsage: "<appname> [personal|remote-id]",
 						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "slug", Usage: "GitHub owner/repo"},
 							&cli.StringFlag{Name: "executable", Aliases: []string{"e"}, Usage: "Rename"},
+							&cli.StringFlag{Name: "name", Usage: "Display name"},
+							&cli.StringFlag{Name: "summary", Aliases: []string{"description", "desc"}, Usage: "Short description"},
+							&cli.StringFlag{Name: "categories", Aliases: []string{"c"}, Usage: "Comma-separated categories"},
+							&cli.StringFlag{Name: "homepage", Usage: "Project homepage URL"},
+							&cli.StringFlag{Name: "maintainer", Usage: "Maintainer"},
+							&cli.StringFlag{Name: "notes", Usage: "Free-form notes"},
+							&cli.StringFlag{Name: "version", Usage: "Version tag"},
+							&cli.StringFlag{Name: "url", Usage: "Direct download URL"},
 						},
 						Action: catalogAppsEditCli,
 					},
@@ -702,10 +711,18 @@ Examples:
 						Action: catalogPersonalAddCli},
 					{Name: "remove", Aliases: []string{"rm"}, Usage: "Remove app", ArgsUsage: "<appname>", Action: catalogPersonalRemoveCli},
 					{
-						Name: "edit", Usage: "Edit entry (GitHub slug / executable name)", ArgsUsage: "<appname>",
+						Name: "edit", Usage: "Edit entry (summary, categories, slug, homepage, …)", ArgsUsage: "<appname>",
 						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "slug", Usage: "GitHub owner/repo"},
 							&cli.StringFlag{Name: "executable", Aliases: []string{"e"}, Usage: "Rename executable/id"},
+							&cli.StringFlag{Name: "name", Usage: "Display name"},
+							&cli.StringFlag{Name: "summary", Aliases: []string{"description", "desc"}, Usage: "Short description"},
+							&cli.StringFlag{Name: "categories", Aliases: []string{"c"}, Usage: "Comma-separated categories (e.g. Office,Utility)"},
+							&cli.StringFlag{Name: "homepage", Usage: "Project homepage URL"},
+							&cli.StringFlag{Name: "maintainer", Usage: "Maintainer name or contact"},
+							&cli.StringFlag{Name: "notes", Usage: "Free-form notes"},
+							&cli.StringFlag{Name: "version", Usage: "Pinned / preferred version tag"},
+							&cli.StringFlag{Name: "url", Usage: "Direct download URL (sets source to url)"},
 						},
 						Action: catalogPersonalEditCli,
 					},

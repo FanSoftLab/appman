@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"context"
+	stdctx "context"
 	"errors"
 	"fmt"
 	"io"
@@ -405,7 +405,7 @@ func selfUpdateCliContextWrapper(c *cli.Context) error {
 	return performSelfUpdate(c.Context, ex, latestVersion)
 }
 
-func fetchLatestVersion(ctx context.Context, url string) (string, error) {
+func fetchLatestVersion(ctx stdctx.Context, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
@@ -438,7 +438,7 @@ func confirmDownload() bool {
 	return confirmDownload
 }
 
-func performSelfUpdate(_ context.Context, ex, _ string) error {
+func performSelfUpdate(_ stdctx.Context, ex, _ string) error {
 	arch := runtime.GOARCH
 	updateURL := fmt.Sprintf("%s/appman-%s", DefaultUpdateURLPrefix, arch)
 
@@ -1159,7 +1159,26 @@ func catalogPersonalShowCli(c *cli.Context) error {
 		} else if e.Source.URL != "" {
 			src += ":" + e.Source.URL
 		}
-		fmt.Printf("  %s  %s\n", tui.Yellow(e.Executable), src)
+		label := e.Executable
+		if label == "" {
+			label = e.Name
+		}
+		fmt.Printf("  %s  %s\n", tui.Yellow(label), src)
+		if e.Summary != "" {
+			fmt.Printf("      %s\n", e.Summary)
+		}
+		if len(e.Categories) > 0 {
+			fmt.Printf("      categories: %s\n", strings.Join(e.Categories, ", "))
+		}
+		if e.Homepage != "" {
+			fmt.Printf("      homepage: %s\n", e.Homepage)
+		}
+		if e.Maintainer != "" {
+			fmt.Printf("      maintainer: %s\n", e.Maintainer)
+		}
+		if e.Notes != "" {
+			fmt.Printf("      notes: %s\n", e.Notes)
+		}
 	}
 	fmt.Println()
 	return nil
@@ -1194,6 +1213,9 @@ func catalogPersonalAddCli(c *cli.Context) error {
 			Name:       execName,
 			Executable: execName,
 			Source:     catalog.Source{Type: "github", Slug: slug},
+		}
+		if err := catalog.EnrichEntryFromGitHub(stdctx.Background(), &entry); err != nil {
+			fmt.Printf("%s  GitHub metadata: %s (continuing with minimal entry)\n", tui.Yellow("!"), err.Error())
 		}
 	} else if name != "" {
 		entry, err = entryFromInstalled(name)
@@ -1309,14 +1331,16 @@ func entryFromInstalled(name string) (catalog.Entry, error) {
 				"%s has no valid GitHub slug — run: appman repair %s --github -f owner/repo",
 				name, name)
 		}
-		return catalog.Entry{
+		e := catalog.Entry{
 			ID:         a.Executable,
 			Name:       a.Executable,
 			Executable: a.Executable,
 			Version:    a.Version,
 			Integrated: a.Integrated,
 			Source:     catalog.Source{Type: "github", Slug: slug},
-		}, nil
+		}
+		_ = catalog.EnrichEntryFromGitHub(stdctx.Background(), &e)
+		return e, nil
 	}
 	return catalog.Entry{}, fmt.Errorf("%s is not installed — install it first", name)
 }
@@ -1395,21 +1419,35 @@ func catalogPersonalEditCli(c *cli.Context) error {
 		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
 		return nil
 	}
-	slug, exec := c.String("slug"), c.String("executable")
-	if slug == "" && exec == "" {
-		fmt.Printf("%s  Specify --slug owner/repo and/or --executable NAME\n", tui.Red("✗"))
+	patch := entryPatchFromCLI(c)
+	if !patch.HasAny() {
+		// show current entry when no fields given
+		m, err := catalogManagerFromConfig()
+		if err != nil {
+			return err
+		}
+		e, err := catalog.PersonalGet(m.Paths, name)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("\n%s  %s", tui.Blue("◆"), catalog.FormatEntryDetail(e))
+		fmt.Printf("%s  Edit with flags, e.g.:\n", tui.Blue("ℹ"))
+		fmt.Printf("   appman catalog personal edit --summary \"...\" --categories \"Office,Utility\" %s\n", name)
+		fmt.Printf("   appman catalog personal edit --slug owner/repo --homepage https://... %s\n\n", name)
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
 	if err != nil {
 		return err
 	}
-	if err := catalog.PersonalEdit(m.Paths, name, slug, exec); err != nil {
+	if err := catalog.PersonalEdit(m.Paths, name, patch); err != nil {
 		return err
 	}
-	fmt.Printf("%s  Updated personal entry %s\n", tui.Green("✓"), tui.Yellow(name))
+	e, _ := catalog.PersonalGet(m.Paths, name)
+	fmt.Printf("%s  Updated personal entry\n%s", tui.Green("✓"), catalog.FormatEntryDetail(e))
 	return nil
 }
+
 
 
 func catalogTargetArg(c *cli.Context, defaultPersonal bool) string {
@@ -1520,6 +1558,11 @@ func catalogAppsEditCli(c *cli.Context) error {
 	if id == "" {
 		id = catalog.IDPersonal
 	}
+	patch := entryPatchFromCLI(c)
+	if !patch.HasAny() {
+		fmt.Printf("%s  Specify at least one field to change (--summary, --categories, --slug, …)\n", tui.Red("✗"))
+		return nil
+	}
 	m, err := catalogManagerFromConfig()
 	if err != nil {
 		return err
@@ -1528,12 +1571,54 @@ func catalogAppsEditCli(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := catalog.CatalogEditApp(m.Paths, st, id, name, c.String("slug"), c.String("executable")); err != nil {
+	if err := catalog.CatalogEditApp(m.Paths, st, id, name, patch); err != nil {
 		return err
 	}
 	fmt.Printf("%s  Updated %s in %s\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(id))
 	return nil
 }
+
+// entryPatchFromCLI builds EntryPatch from common catalog edit flags.
+func entryPatchFromCLI(c *cli.Context) catalog.EntryPatch {
+	p := catalog.EntryPatch{
+		Slug:       strings.TrimSpace(c.String("slug")),
+		Executable: strings.TrimSpace(c.String("executable")),
+		Name:       strings.TrimSpace(c.String("name")),
+		Summary:    strings.TrimSpace(c.String("summary")),
+		Categories: strings.TrimSpace(c.String("categories")),
+		Homepage:   strings.TrimSpace(c.String("homepage")),
+		Maintainer: strings.TrimSpace(c.String("maintainer")),
+		Notes:      strings.TrimSpace(c.String("notes")),
+		Version:    strings.TrimSpace(c.String("version")),
+		URL:        strings.TrimSpace(c.String("url")),
+	}
+	// allow --summary="" via explicit clear flags
+	if c.IsSet("summary") && p.Summary == "" {
+		p.ClearSummary = true
+	}
+	if c.IsSet("categories") && p.Categories == "" {
+		p.ClearCategories = true
+	}
+	if c.IsSet("homepage") && p.Homepage == "" {
+		p.ClearHomepage = true
+	}
+	if c.IsSet("maintainer") && p.Maintainer == "" {
+		p.ClearMaintainer = true
+	}
+	if c.IsSet("notes") && p.Notes == "" {
+		p.ClearNotes = true
+	}
+	if c.IsSet("version") && p.Version == "" {
+		p.ClearVersion = true
+	}
+	// description is alias for summary
+	if d := strings.TrimSpace(c.String("description")); d != "" {
+		p.Summary = d
+		p.ClearSummary = false
+	}
+	return p
+}
+
 
 
 // normalizeConfigKey lowercases and strips _/- so AppImageSuffix / appimage_suffix match.

@@ -15,6 +15,7 @@
 # Build output
 dist/
 .buildout/
+build/bin/
 
 # CI
 .gitlab-ci.yml
@@ -44,3 +45,6 @@ desktop.go
 *.tmp
 *.swp
 *~
+
+# Go build cache (handled by BuildKit mounts)
+/tmp/go-*

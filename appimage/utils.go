@@ -336,6 +336,7 @@ func maybeOfferPersonalCatalog(app *AppImage, cfg config.Store) {
 		Integrated: app.Integrated,
 		Source:     catalog.Source{Type: "github", Slug: slug},
 	}
+	_ = catalog.EnrichEntryFromGitHub(context.Background(), &entry)
 	if err := catalog.PersonalAdd(m.Paths, entry); err != nil {
 		fmt.Printf("%s  Could not update personal catalog: %s\n", tui.Yellow("!"), err.Error())
 		return

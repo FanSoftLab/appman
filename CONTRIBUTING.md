@@ -2,6 +2,12 @@
 
 Thank you for your interest in contributing to Appman! This guide will help you get started.
 
+## Documentation
+
+- [README.md](./README.md) — user guide
+- [LICENSES.md](./LICENSES.md) — third-party licenses
+- [CHANGELOG.md](./CHANGELOG.md) — release notes
+
 ## Prerequisites
 
 - Go 1.26 or later

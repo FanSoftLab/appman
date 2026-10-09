@@ -145,11 +145,14 @@ func PersonalContains(paths Paths, name string) bool {
 }
 
 
-// PersonalEdit updates an existing personal entry (GitHub slug / name / executable).
-func PersonalEdit(paths Paths, name, newSlug, newExec string) error {
+// PersonalEdit applies a patch to an existing personal catalog entry.
+func PersonalEdit(paths Paths, name string, patch EntryPatch) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return fmt.Errorf("app name is required")
+	}
+	if !patch.HasAny() {
+		return fmt.Errorf("nothing to change — set at least one field (--summary, --categories, --slug, …)")
 	}
 	doc, err := LoadPersonal(paths)
 	if err != nil {
@@ -160,22 +163,25 @@ func PersonalEdit(paths Paths, name, newSlug, newExec string) error {
 		if !strings.EqualFold(e.ID, name) && !strings.EqualFold(e.Executable, name) && !strings.EqualFold(e.Name, name) {
 			continue
 		}
-		if newSlug != "" {
-			newSlug = strings.TrimSpace(newSlug)
-			if strings.Count(newSlug, "/") != 1 {
-				return fmt.Errorf("invalid GitHub slug %q (want owner/repo)", newSlug)
-			}
-			e.Source = Source{Type: "github", Slug: newSlug}
-		}
-		if newExec != "" {
-			e.Executable = strings.TrimSpace(newExec)
-			e.ID = e.Executable
-			e.Name = e.Executable
-		}
-		if e.Source.Type != "github" || e.Source.Slug == "" {
-			return fmt.Errorf("personal catalog entries must be GitHub (owner/repo)")
+		if err := ApplyEntryPatch(e, patch); err != nil {
+			return err
 		}
 		return SavePersonal(paths, doc)
 	}
 	return fmt.Errorf("%q not found in personal catalog", name)
 }
+
+// PersonalGet returns a copy of an entry by name/id/executable.
+func PersonalGet(paths Paths, name string) (Entry, error) {
+	doc, err := LoadPersonal(paths)
+	if err != nil {
+		return Entry{}, err
+	}
+	for _, e := range doc.Apps {
+		if strings.EqualFold(e.ID, name) || strings.EqualFold(e.Executable, name) || strings.EqualFold(e.Name, name) {
+			return e, nil
+		}
+	}
+	return Entry{}, fmt.Errorf("%q not found in personal catalog", name)
+}
+

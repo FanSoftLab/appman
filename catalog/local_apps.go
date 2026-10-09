@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -103,6 +104,9 @@ func CatalogAddApp(paths Paths, settings Settings, catalogID, slug, execName str
 		ID: execName, Name: execName, Executable: execName,
 		Source: Source{Type: "github", Slug: slug},
 	}
+	// Best-effort: fill summary, categories, homepage, version, etc. from GitHub API
+	_ = EnrichEntryFromGitHub(context.Background(), &entry)
+
 	found := false
 	for i := range doc.Apps {
 		if strings.EqualFold(doc.Apps[i].ID, execName) || strings.EqualFold(doc.Apps[i].Executable, execName) {
@@ -139,8 +143,11 @@ func CatalogRemoveApp(paths Paths, settings Settings, catalogID, name string) er
 	return SaveCatalogApps(paths, settings, catalogID, doc)
 }
 
-// CatalogEditApp edits slug/executable in personal or local remote catalog.
-func CatalogEditApp(paths Paths, settings Settings, catalogID, name, newSlug, newExec string) error {
+// CatalogEditApp applies a patch to an app in personal or local remote catalog.
+func CatalogEditApp(paths Paths, settings Settings, catalogID, name string, patch EntryPatch) error {
+	if !patch.HasAny() {
+		return fmt.Errorf("nothing to change — set at least one field")
+	}
 	doc, err := LoadCatalogApps(paths, catalogID)
 	if err != nil {
 		return err
@@ -150,18 +157,11 @@ func CatalogEditApp(paths Paths, settings Settings, catalogID, name, newSlug, ne
 		if !strings.EqualFold(e.ID, name) && !strings.EqualFold(e.Executable, name) && !strings.EqualFold(e.Name, name) {
 			continue
 		}
-		if newSlug != "" {
-			if strings.Count(strings.TrimSpace(newSlug), "/") != 1 {
-				return fmt.Errorf("invalid slug %q", newSlug)
-			}
-			e.Source = Source{Type: "github", Slug: strings.TrimSpace(newSlug)}
-		}
-		if newExec != "" {
-			e.Executable = strings.TrimSpace(newExec)
-			e.ID = e.Executable
-			e.Name = e.Executable
+		if err := ApplyEntryPatch(e, patch); err != nil {
+			return err
 		}
 		return SaveCatalogApps(paths, settings, catalogID, doc)
 	}
 	return fmt.Errorf("%q not found in catalog %s", name, catalogID)
 }
+

@@ -34,8 +34,28 @@ Both projects are released under the **MIT License**. Forking, renaming, and red
 
 ## Summary
 
-Appman is a command-line package manager for AppImages on Linux. It installs, updates, and manages AppImages from multiple sources — the AppImage catalog (appimage.github.io), GitHub releases, direct URLs, and local files — while handling desktop integration (icons, .desktop files, symlinks) automatically.
+**Appman** is a command-line package manager for [AppImages](https://appimage.org/) on Linux.
 
+It can:
+
+- **Install** AppImages from the public AppImage catalog, GitHub Releases, direct HTTPS URLs, or local files (`file://` / path)
+- **Update** one app (`update`) or all apps (`upgrade`), with optional zsync / AppImageUpdate when available
+- **Search** the catalog interactively (fuzzy finder, categories, install from results)
+- **Integrate** apps into the desktop (icons, `.desktop` files, `~/.local/bin` symlinks)
+- **Track** install/update **history** per app
+- **Export / import** installed app lists (pin versions or take latest)
+- Manage **multiple application catalogs**: official, personal, and remote (JSON on GitHub or disk)
+- Run a **systemd user daemon** that periodically checks for updates
+
+Configuration lives in **`~/.config/appman/config.json`**. App data defaults to **`~/.local/applications`**.
+
+Third-party libraries and licenses: see [`LICENSES.md`](./LICENSES.md).
+
+## Demo
+
+![Appman Installing Firefox](assets/zap-firefox-install.gif)
+
+*Installing Firefox with `appman install <appname>`*
 
 ## Table of Contents
 
@@ -46,12 +66,13 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 - [Features](#features)
   - [Installing AppImages](#installing-appimages)
   - [Updating AppImages](#updating-appimages)
+  - [Interactive search](#search)
+  - [List, info & history](#list-info--history)
+  - [Export & import](#export--import)
+  - [Application catalogs](#application-catalogs)
   - [Configuration](#configuration)
   - [Daemon](#daemon)
-  - [Search](#search)
-  - [List Installed Apps](#list-installed-apps)
-  - [Export & Import](#export--import)
-  - [Remove Apps](#remove-apps)
+  - [Remove apps](#remove-apps)
 - [Command Reference](#command-reference)
   - [Global Flags](#global-flags)
   - [Install](#install)
@@ -81,23 +102,58 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 
 ## Getting Started
 
-### Automated Installation
+### Automated Installation (curl)
 
-For installing appman you can use our little [bash script](https://github.com/nikolya/appman/blob/main/install.sh).
+Requires `curl` and a POSIX shell. Optional: `wget` for manual binary download.
 
-The installer requires `curl`, `grep`, `jq` and `wget` (optional). Please make sure you have it installed.
+Always review scripts before piping to a shell — especially with `sudo`:
+- [install.sh](https://github.com/nikolya/appman/blob/main/install.sh)
+- [uninstall.sh](https://github.com/nikolya/appman/blob/main/uninstall.sh)
 
-**System-wide installation** (needs `sudo`):
+#### Install
+
+**User install** (`~/.local/bin` — ensure it is on `$PATH`):
 ```bash
-curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash
 ```
 
-**Local installation** (requires `~/.local/bin` to be on `$PATH`):
+**System-wide** (`/usr/local/bin`, needs write access):
 ```bash
-curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s -- --prefix /usr/local
 ```
 
-> **Note:** Always check bash scripts before running as sudo. You can feel free to check out [install.sh](https://github.com/nikolya/appman/blob/main/install.sh), it's safe.
+**Pass options after `-s --`:**
+```bash
+# Install a specific binary from a URL or path
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- --from https://github.com/nikolya/appman/releases/download/continuous/appman-amd64
+
+# Non-interactive
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- -y
+```
+
+#### Uninstall
+
+**Remove binary only** (prompts before touching config / AppImage data):
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash
+```
+
+**Also remove config** (`~/.config/appman`):
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-config
+```
+
+**Full purge** (config + AppImage data directory):
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+```
+
+> Prefer downloading and reading the script first:
+> ```bash
+> curl -fsSL -o /tmp/appman-install.sh https://raw.githubusercontent.com/nikolya/appman/main/install.sh
+> less /tmp/appman-install.sh
+> bash /tmp/appman-install.sh
+> ```
 
 ### Manual Installation
 
@@ -118,7 +174,31 @@ appman --help
 
 > **NOTE:** Replace `amd64` with your machine architecture. Supported architectures are listed in the [release](https://github.com/nikolya/appman/releases/tag/v2-continuous) page.
 
+### install.sh / uninstall.sh (from a git clone)
+
+```bash
+./install.sh
+./install.sh --build
+./install.sh --from ./dist/appman-linux-amd64
+./install.sh --prefix /usr/local
+
+./uninstall.sh
+./uninstall.sh -y --purge-config
+./uninstall.sh -y --purge-all
+```
+
+Same scripts over **cURL** (no clone):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- --prefix /usr/local
+curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+```
+
+Binary removal is unconditional (when found). Config and AppImage data require confirmation or `--purge-*` flags.
+
 ### Building from Source
+
 
 ```bash
 git clone https://github.com/nikolya/appman.git
@@ -127,7 +207,44 @@ go build -o appman .
 ./appman --help
 ```
 
+## Quick start examples
+
+```bash
+# First run: defaults are written to ~/.config/appman/config.json
+appman config
+
+# Install from the official AppImage catalog by short name
+appman install element
+
+# Install from GitHub Releases
+appman install --github --from usebruno/bruno bruno
+
+# Search (interactive), install with Tab from results
+appman search
+appman search -c Office
+
+# Update one app / all apps
+appman update bruno
+appman upgrade
+appman upgrade --dry-run
+
+# Inspect
+appman list
+appman info bruno
+appman history bruno
+
+# Personal catalog (GitHub apps you care about)
+appman catalog personal add --slug usebruno/bruno -e bruno
+appman catalog personal edit --summary "API client" --categories "Development,Network" bruno
+appman catalog list
+
+# Backup installed set
+appman export apps.json
+appman import apps.json --latest
+```
+
 ## Features
+
 
 ### Installing AppImages
 
@@ -252,7 +369,7 @@ appman update <appname> --silent --select-first
 
 Interactively configure appman:
 ```bash
-appman init
+appman config
 ```
 Answer all the questions that follow to customize your setup.
 
@@ -297,21 +414,16 @@ Search with a query (non-interactive):
 appman search firefox
 ```
 
-### List Installed Apps
+### List, info & history
 
 ```bash
-appman list
+appman list                 # installed apps: name, version, size, updated
+appman info <appname>       # detailed metadata (source, path, integration, history)
+appman history              # all events, newest first
+appman history <appname>    # events for one app
 ```
 
-With full index paths:
-```bash
-appman list --index
-```
-
-Without colored output:
-```bash
-appman list --no-color
-```
+History records install and update actions (removed together with the app on uninstall).
 
 ### Export & Import
 
@@ -504,7 +616,8 @@ appman catalog import ./catalog.json --as-personal
 appman catalog apps list
 appman catalog apps add --slug owner/repo [-e name]
 appman catalog apps remove <appname>
-appman catalog apps edit <appname> --slug owner/repo
+appman catalog apps edit --summary "..." --categories "Network"
+appman catalog apps edit --slug owner/repo --homepage https://...
 
 appman catalog personal show
 appman catalog personal add --slug owner/repo [-e name]
@@ -513,6 +626,21 @@ appman catalog personal remove|edit|clear|export …
 ```
 
 See [Application catalogs](#application-catalogs).
+
+### Info
+
+```bash
+appman info <appname>
+```
+
+Shows path, version, source (catalog / GitHub / URL), integration status, size, and recent history.
+
+### History
+
+```bash
+appman history
+appman history <appname>
+```
 
 ### Repair
 
@@ -704,23 +832,23 @@ Configuration file: `~/.config/appman/config.json`
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `LocalStore` | `~/.local/share/appman/v2` | AppImage storage directory |
-| `IconStore` | `~/.local/share/appman/v2/icons` | Icon storage directory |
-| `IndexStore` | `~/.local/share/appman/v2/index` | AppImage metadata index directory |
+| `LocalStore` | `~/.local/applications` | AppImage storage directory |
+| `IconStore` | `~/.local/applications/icons` | Icon storage directory |
+| `IndexStore` | `~/.local/applications/index` | AppImage metadata index directory |
 | `ApplicationStore` | `~/.local/share/applications` | Desktop file directory |
 | `Mirror` | `https://g.srev.in/get-appimage/%s/core.json` | Appman catalog URL template |
 | `MirrorRoot` | `https://g.srev.in/get-appimage` | Appman catalog root URL |
 | `Integrate` | `ask` | Desktop integration: `yes`, `no`, `ask` |
 | `CustomIconTheme` | `false` | Use system icon theme instead of bundled icons |
 
-Run `appman init` to configure interactively.
+Run `appman config` to configure interactively.
 
 ### Environment Variables
 
 | Variable | Description |
 |----------|-------------|
 | `APPMAN_CONFIG_DIR` | Override config directory (default: `~/.config/appman`) |
-| `APPMAN_DATA_DIR` | Override data directory (default: `~/.local/share/appman/v2`) |
+| `APPMAN_DATA_DIR` | Override data directory (default: `~/.local/applications`) |
 | `APPMAN_MIRROR` | Override catalog mirror URL template |
 | `APPMAN_MIRROR_ROOT` | Override catalog mirror root URL |
 | `DEBUG` | Enable debug logging |
@@ -802,7 +930,8 @@ appman catalog apps add personal --slug owner/repo
 
 # Remove / edit
 appman catalog apps remove <appname>
-appman catalog apps edit <appname> --slug owner/repo
+appman catalog apps edit --summary "..." --categories "Network"
+appman catalog apps edit --slug owner/repo --homepage https://...
 appman catalog apps edit <appname> -e newname
 ```
 
@@ -813,7 +942,8 @@ appman catalog personal show
 appman catalog personal add --slug owner/repo [-e name]
 appman catalog personal add <installed-github-app>   # must already be installed from GitHub
 appman catalog personal remove <appname>
-appman catalog personal edit <appname> --slug owner/repo
+appman catalog personal edit --summary "..." --categories "Office,Utility"
+appman catalog personal edit --slug owner/repo --homepage https://...
 appman catalog personal edit <appname> --executable newname
 appman catalog personal clear [--yes]
 appman catalog personal export [file]
@@ -865,17 +995,17 @@ appman install --from <url> --executable <appname>
 fusermount -V
 
 # Make sure the AppImage is executable
-chmod +x ~/.local/share/appman/v2/firefox/firefox.AppImage
+chmod +x ~/.local/applications/firefox/firefox.AppImage
 
 # Run with verbose output
-~/.local/share/appman/v2/firefox/firefox.AppImage --verbose
+~/.local/applications/firefox/firefox.AppImage --verbose
 ```
 
 ### Desktop integration not working
 
 ```bash
 # Re-run integration manually
-appman install --from ~/.local/share/appman/v2/firefox/firefox.AppImage firefox
+appman install --from ~/.local/applications/firefox/firefox.AppImage firefox
 
 # Or check xdg tools are installed
 which xdg-desktop-menu xdg-icon-resource
@@ -905,7 +1035,7 @@ chmod -R u+rwX ~/.config/appman
 ### Clear cache and rebuild index
 
 ```bash
-rm -rf ~/.local/share/appman/v2/index
+rm -rf ~/.local/applications/index
 appman search  # Will rebuild index
 ```
 
@@ -943,11 +1073,14 @@ MIT allows use, modification, redistribution, and private or commercial use, pro
 
 When redistributing Appman (binaries or source), include the `LICENSE` file (or equivalent notice) with the package.
 
+Third-party library licenses and attributions are listed in [`LICENSES.md`](./LICENSES.md).
+
 ---
 
 **Links:**
 - [Zap (upstream)](https://github.com/srevinsaju/zap)
 - [Changelog](./CHANGELOG.md)
 - [Contributing](./CONTRIBUTING.md)
+- [Third-party licenses](./LICENSES.md)
 - [Issues](https://github.com/nikolya/appman/issues)
 - [Releases](https://github.com/nikolya/appman/releases)

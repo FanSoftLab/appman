@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# uninstall.sh — remove appman from the system
+#
+# Always removes the binary and optional systemd user unit.
+# Config, catalogs, and installed AppImages are removed only after confirmation
+# (or with explicit flags).
+#
+# Examples:
+#   ./uninstall.sh
+#   ./uninstall.sh --yes --purge-config
+#   ./uninstall.sh --yes --purge-all
+
+# cURL one-liner:
+#   curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+set -euo pipefail
+
+readonly RED='\033[0;31m'
+readonly GREEN='\033[0;32m'
+readonly YELLOW='\033[1;33m'
+readonly BLUE='\033[0;34m'
+readonly NC='\033[0m'
+
+ASSUME_YES=false
+PURGE_CONFIG=false
+PURGE_DATA=false
+PURGE_ALL=false
+PREFIX=""
+
+log_info() { echo -e "${BLUE}ℹ${NC}  $*"; }
+log_ok() { echo -e "${GREEN}✓${NC}  $*"; }
+log_warn() { echo -e "${YELLOW}!${NC}  $*"; }
+log_err() { echo -e "${RED}✗${NC}  $*" >&2; }
+
+usage() {
+	cat <<'USAGE'
+Usage: uninstall.sh [OPTIONS]
+
+Remove appman binaries and optionally user data.
+
+OPTIONS:
+  --prefix DIR       Also check DIR/bin/appman (default: search PATH + common locations)
+  --purge-config     Remove ~/.config/appman (after confirmation unless -y)
+  --purge-data       Remove AppImage store (LocalStore from config, or ~/.local/applications)
+  --purge-all        Equivalent to --purge-config --purge-data
+  -y, --yes          Do not prompt (still only deletes what flags allow)
+  -h, --help         Show this help
+
+EXAMPLES:
+  ./uninstall.sh
+  ./uninstall.sh -y --purge-config
+  ./uninstall.sh -y --purge-all
+
+Without --purge-*: only the appman binary and systemd unit are removed;
+installed AppImages and config remain on disk.
+USAGE
+}
+
+confirm() {
+	local msg="$1"
+	if [[ "$ASSUME_YES" == true ]]; then
+		return 0
+	fi
+	local ans
+	read -r -p "$msg [y/N] " ans
+	case "$ans" in
+		y|Y|yes|YES) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--prefix) PREFIX="$2"; shift 2 ;;
+		--purge-config) PURGE_CONFIG=true; shift ;;
+		--purge-data) PURGE_DATA=true; shift ;;
+		--purge-all) PURGE_ALL=true; PURGE_CONFIG=true; PURGE_DATA=true; shift ;;
+		-y|--yes) ASSUME_YES=true; shift ;;
+		-h|--help) usage; exit 0 ;;
+		*) log_err "Unknown option: $1"; usage; exit 1 ;;
+	esac
+done
+
+# --- locate binaries ---
+CANDIDATES=()
+if [[ -n "$PREFIX" ]]; then
+	CANDIDATES+=("${PREFIX}/bin/appman")
+fi
+if command -v appman >/dev/null 2>&1; then
+	CANDIDATES+=("$(command -v appman)")
+fi
+CANDIDATES+=(
+	"${HOME}/.local/bin/appman"
+	"/usr/local/bin/appman"
+	"/usr/bin/appman"
+)
+
+# dedupe
+SEEN=""
+BINS=()
+for b in "${CANDIDATES[@]}"; do
+	[[ -z "$b" || ! -e "$b" ]] && continue
+	case " $SEEN " in
+		*" $b "*) continue ;;
+	esac
+	SEEN="$SEEN $b"
+	BINS+=("$b")
+done
+
+log_info "Appman uninstall"
+
+if [[ ${#BINS[@]} -eq 0 ]]; then
+	log_warn "No appman binary found on PATH or in common locations"
+else
+	for b in "${BINS[@]}"; do
+		if [[ -w "$b" ]] || [[ -w "$(dirname "$b")" ]]; then
+			rm -f "$b" && log_ok "Removed binary: $b"
+		else
+			log_warn "Need privileges to remove: $b"
+			sudo rm -f "$b" && log_ok "Removed binary: $b" || log_err "Failed to remove $b"
+		fi
+	done
+fi
+
+# --- systemd user unit ---
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+for u in appmand.service appman-daemon.service; do
+	if [[ -f "${UNIT_DIR}/${u}" ]]; then
+		if confirm "Remove systemd user unit ${u}?"; then
+			systemctl --user disable --now "$u" 2>/dev/null || true
+			rm -f "${UNIT_DIR}/${u}"
+			systemctl --user daemon-reload 2>/dev/null || true
+			log_ok "Removed ${UNIT_DIR}/${u}"
+		else
+			log_info "Kept ${UNIT_DIR}/${u}"
+		fi
+	fi
+done
+
+# --- resolve config / data paths ---
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/appman"
+CONFIG_JSON="${CONFIG_DIR}/config.json"
+LOCAL_STORE="${HOME}/.local/applications"
+
+if [[ -f "$CONFIG_JSON" ]]; then
+	# best-effort parse local_store from JSON
+	if command -v python3 >/dev/null 2>&1; then
+		parsed="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('local_store',''))" "$CONFIG_JSON" 2>/dev/null || true)"
+		[[ -n "$parsed" ]] && LOCAL_STORE="$parsed"
+	fi
+fi
+
+# --- config purge (always ask unless already decided with -y and flag) ---
+if [[ -d "$CONFIG_DIR" ]]; then
+	do_cfg=false
+	if [[ "$PURGE_CONFIG" == true ]]; then
+		if confirm "Delete configuration directory ${CONFIG_DIR}? (config.json, catalogs.json, …)"; then
+			do_cfg=true
+		fi
+	else
+		if confirm "Also delete configuration ${CONFIG_DIR}? [not selected — say y to purge]"; then
+			do_cfg=true
+		fi
+	fi
+	if [[ "$do_cfg" == true ]]; then
+		rm -rf "$CONFIG_DIR"
+		log_ok "Removed config: $CONFIG_DIR"
+	else
+		log_info "Kept config: $CONFIG_DIR"
+	fi
+else
+	log_info "No config directory at $CONFIG_DIR"
+fi
+
+# --- data purge (AppImages + index) ---
+if [[ -d "$LOCAL_STORE" ]]; then
+	do_data=false
+	if [[ "$PURGE_DATA" == true ]]; then
+		if confirm "Delete AppImage data directory ${LOCAL_STORE}? (all apps installed by appman)"; then
+			do_data=true
+		fi
+	else
+		if confirm "Also delete AppImage data ${LOCAL_STORE}? [not selected — say y to purge]"; then
+			do_data=true
+		fi
+	fi
+	if [[ "$do_data" == true ]]; then
+		rm -rf "$LOCAL_STORE"
+		log_ok "Removed data: $LOCAL_STORE"
+	else
+		log_info "Kept data: $LOCAL_STORE"
+	fi
+else
+	log_info "No data directory at $LOCAL_STORE"
+fi
+
+# leftovers hint
+if command -v appman >/dev/null 2>&1; then
+	log_warn "appman still found at $(command -v appman) — remove manually if needed"
+else
+	log_ok "appman binary no longer on PATH"
+fi
+
+log_ok "Uninstall finished"

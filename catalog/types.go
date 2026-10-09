@@ -22,8 +22,11 @@ type Source struct {
 type Entry struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name,omitempty"`
-	Summary    string   `json:"summary,omitempty"`
+	Summary    string   `json:"summary,omitempty"` // short description
 	Categories []string `json:"categories,omitempty"`
+	Homepage   string   `json:"homepage,omitempty"`
+	Maintainer string   `json:"maintainer,omitempty"`
+	Notes      string   `json:"notes,omitempty"` // free-form notes
 	Source     Source   `json:"source"`
 	Executable string   `json:"executable,omitempty"`
 	Integrated bool     `json:"integrated,omitempty"`
