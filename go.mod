@@ -13,9 +13,11 @@ require (
 	github.com/google/go-github/v31 v31.0.0
 	github.com/schollz/progressbar/v3 v3.11.0
 	github.com/srevinsaju/appimage-update v0.1.5-ss2
+	github.com/stretchr/testify v1.8.4
 	github.com/urfave/cli/v2 v2.20.3
 	github.com/vmihailenco/msgpack/v5 v5.4.0
 	github.com/withmandala/go-log v0.1.0
+	go.uber.org/goleak v1.3.0
 	golang.org/x/term v0.11.0
 	golang.org/x/text v0.13.0
 	gopkg.in/ini.v1 v1.67.0

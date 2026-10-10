@@ -5,9 +5,9 @@ import "testing"
 func TestFormatDisplayTime(t *testing.T) {
 	cases := map[string]string{
 		"2026-09-27 18:28:37.078468012 +0300 EEST m=+6.236951349": "2026-09-27 18:28",
-		"2026-09-22": "2026-09-22 00:00",
+		"2026-09-22":                "2026-09-22 00:00",
 		"2026-09-27T18:28:37+03:00": "2026-09-27 18:28",
-		"": "—",
+		"":                          "—",
 	}
 	for in, wantPrefix := range cases {
 		got := FormatDisplayTime(in)

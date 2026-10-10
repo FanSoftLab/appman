@@ -26,6 +26,8 @@ License texts of dependencies are available in their upstream repositories. Alwa
 | **cli/v2** | [github.com/urfave/cli/v2](https://github.com/urfave/cli) | MIT | Command-line framework (commands, flags, help templates). |
 | **msgpack/v5** | [github.com/vmihailenco/msgpack](https://github.com/vmihailenco/msgpack) | BSD-2-Clause | MessagePack encoding for the local search index cache. |
 | **go-log** | [github.com/withmandala/go-log](https://github.com/withmandala/go-log) | MIT | Structured application logging. |
+| **testify** | [github.com/stretchr/testify](https://github.com/stretchr/testify) | MIT | Test assertions, mocks, and suite support (test-only). |
+| **goleak** | [go.uber.org/goleak](https://github.com/uber-go/goleak) | MIT | Goroutine leak detection for test suites (test-only). |
 | **x/term** | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | BSD-3-Clause | Terminal size, raw mode, and TTY helpers for interactive search UI. |
 | **x/text** | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | BSD-3-Clause | Unicode / text utilities (e.g. case folding, UTF-8 handling in search). |
 | **ini.v1** | [gopkg.in/ini.v1](https://github.com/go-ini/ini) | Apache-2.0 | INI parsing still used for **desktop entry** (`.desktop`) files, not main config. |
@@ -91,4 +93,4 @@ When shipping binaries, retain this file (or equivalent notice) and the top-leve
 - Versions match `go.mod` / `go.sum` in this repository.
 - If a dependency changes license upstream, prefer the license shipped with the exact module version you build against.
 
-*Last reviewed: 2026-10-09*
+*Last reviewed: 2026-10-10*
