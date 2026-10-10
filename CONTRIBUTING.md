@@ -10,7 +10,7 @@ Thank you for your interest in contributing to Appman! This guide will help you 
 
 ## Prerequisites
 
-- Go 1.26 or later
+- Go 1.27 or later
 - Git
 - GCC (for CGO dependencies like beeep)
 - XDG utilities (`xdg-desktop-menu`, `xdg-icon-resource`) for desktop integration testing
