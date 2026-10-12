@@ -762,7 +762,7 @@ func createBinSymlink(options types.InstallOptions, config config.Store, targetA
 		}
 	}
 
-	if err := handleExistingSymlink(binFile, config); err != nil {
+	if err := handleExistingBinPath(binFile, targetAppImagePath, config, options); err != nil {
 		return fmt.Errorf("handle existing symlink: %w", err)
 	}
 
@@ -776,43 +776,77 @@ func createBinSymlink(options types.InstallOptions, config config.Store, targetA
 	return os.Symlink(targetAppImagePath, binFile)
 }
 
-func handleExistingSymlink(binFile string, config config.Store) error {
-	if !helpers.CheckIfSymlinkExists(binFile) {
-		return nil
-	}
-
-	logger.Debugf("%s file exists. Attempting to find path", binFile)
-	binAbsPath, err := filepath.EvalSymlinks(binFile)
-	logger.Debugf("%s file is evaluated to %s", binFile, binAbsPath)
-
-	if err == nil && strings.HasPrefix(binAbsPath, config.LocalStore) {
-		logger.Debugf("%s is a previously installed symlink because of appman. Attempting to remove it", binFile)
-
-		if err := os.Remove(binFile); err != nil {
-			logger.Warnf("Failed to remove the symlink. %s", err)
+// handleExistingBinPath resolves conflicts at ~/.local/bin/<executable>.
+// Appman-managed links are replaced silently. Foreign links/files prompt the user
+// (unless Silent, then error). On confirmation the old path is removed.
+func handleExistingBinPath(binFile, newTarget string, config config.Store, options types.InstallOptions) error {
+	info, err := os.Lstat(binFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
 		}
-
-		return nil
+		return err
 	}
 
-	if err == nil {
-		logger.Debug("Detected another app which is not installed by appman. Refusing to remove")
-		return fmt.Errorf("%s already exists", binFile)
+	current := binFile
+	isLink := info.Mode()&os.ModeSymlink != 0
+	if isLink {
+		if dest, e := os.Readlink(binFile); e == nil {
+			current = dest
+		}
+		if abs, e := filepath.EvalSymlinks(binFile); e == nil {
+			current = abs
+		}
 	}
 
-	logger.Debugf("Failed to evaluate target of symlink")
-	logger.Debugf("Attempting to remove the symlink regardless")
+	store := filepath.Clean(config.LocalStore)
+	if strings.HasPrefix(filepath.Clean(current), store) {
+		logger.Debugf("%s points into appman store (%s) — replacing", binFile, current)
+		return removeBinPath(binFile)
+	}
 
+	if filepath.Clean(current) == filepath.Clean(newTarget) {
+		return removeBinPath(binFile)
+	}
+
+	kind := "file"
+	if isLink {
+		kind = "symlink"
+	}
+
+	fmt.Printf("\n%s  %s already exists as a %s\n", tui.Yellow("!"), tui.Yellow(binFile), kind)
+	fmt.Printf("   Current target: %s\n", current)
+	fmt.Printf("   New target:     %s\n", newTarget)
+
+	if options.Silent {
+		return fmt.Errorf("%s already exists (use interactive install to replace, or remove it manually)", binFile)
+	}
+
+	replace := false
+	prompt := &survey.Confirm{
+		Message: "Replace with the new appman link?",
+		Default: false,
+	}
+	if err := helpers.AskOne(prompt, &replace); err != nil {
+		return err
+	}
+	if !replace {
+		return exceptions.ErrUserAborted
+	}
+
+	return removeBinPath(binFile)
+}
+
+func removeBinPath(binFile string) error {
 	if err := os.Remove(binFile); err != nil {
-		logger.Debugf("Failed to remove symlink using os.Remove: %s", err)
-
-		if err := syscall.Unlink(binFile); err != nil {
-			logger.Debugf("Failed to remove symlink using syscall.Unlink: %s", err)
+		logger.Debugf("os.Remove %s: %v — trying unlink", binFile, err)
+		if err2 := syscall.Unlink(binFile); err2 != nil {
+			return fmt.Errorf("remove %s: %w", binFile, err)
 		}
 	}
-
 	return nil
 }
+
 
 // Upgrade checks for and applies updates to all installed AppImages.
 // It iterates through all installed applications and attempts to update each one.
