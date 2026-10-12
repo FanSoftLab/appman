@@ -826,6 +826,29 @@ MirrorRoot = https://my-mirror.example.com/get-appimage
 APPMAN_MIRROR=https://my-mirror.example.com/get-appimage/%s/core.json appman install <appname>
 ```
 
+## UI style guide
+
+Terminal output conventions (colours, layout, cancel behaviour): [docs/ui-style.md](docs/ui-style.md).
+
+## GitHub API token
+
+Unauthenticated GitHub API access is limited (~60 requests/hour). For `catalog personal refresh`, installs and updates from GitHub, set a token.
+
+**Option 1 — config** (persisted in `~/.config/appman/config.json`):
+```bash
+appman config --set github_token=ghp_your_token_here
+appman config --show
+```
+
+**Option 2 — environment** (overrides config when set):
+```bash
+export GITHUB_TOKEN=ghp_your_token_here
+# also accepted: GH_TOKEN, APPMAN_GITHUB_TOKEN
+```
+
+Create a classic token with **public_repo** (or fine-grained read access to public repos).  
+Priority: **env > config**. The token is masked in `appman config --show`.
+
 ## Configuration Reference
 
 Configuration file: `~/.config/appman/config.json`

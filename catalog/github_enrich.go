@@ -3,16 +3,38 @@ package catalog
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v31/github"
+	"appman/internal/githubutil"
 )
 
+// EnrichOptions controls which fields EnrichEntryFromGitHub overwrites.
+type EnrichOptions struct {
+	// Force overwrites summary, categories, homepage, maintainer, notes, version
+	// even when already set. Identity fields (id/executable) are never replaced
+	// when non-empty.
+	Force bool
+}
+
+// RefreshEvent is emitted for each app during RefreshPersonalFromGitHub.
+type RefreshEvent struct {
+	Name    string // executable / id
+	Slug    string
+	Status  string // updated | unchanged | skipped | failed
+	Version string
+	Summary string
+	Error   string
+}
+
 // EnrichEntryFromGitHub fills empty fields on entry from the GitHub API (repo + latest release).
-// Existing non-empty fields are preserved. Requires entry.Source.Type == "github" and a valid slug.
+// Existing non-empty fields are preserved unless opts.Force is true.
 func EnrichEntryFromGitHub(ctx context.Context, entry *Entry) error {
+	return EnrichEntryFromGitHubOpts(ctx, entry, EnrichOptions{})
+}
+
+// EnrichEntryFromGitHubOpts is the full-control variant.
+func EnrichEntryFromGitHubOpts(ctx context.Context, entry *Entry, opts EnrichOptions) error {
 	if entry == nil {
 		return fmt.Errorf("nil entry")
 	}
@@ -32,34 +54,31 @@ func EnrichEntryFromGitHub(ctx context.Context, entry *Entry) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	client := github.NewClient(&http.Client{Timeout: 12 * time.Second})
+	client := githubutil.NewClient(12 * time.Second)
 	r, _, err := client.Repositories.Get(ctx, owner, repo)
 	if err != nil {
 		return fmt.Errorf("github repo %s: %w", slug, err)
 	}
 
-	// Identity
 	if entry.ID == "" {
 		entry.ID = repo
 	}
 	if entry.Executable == "" {
 		entry.Executable = repo
 	}
-	if entry.Name == "" {
+	if entry.Name == "" || opts.Force {
 		if r.GetName() != "" {
 			entry.Name = r.GetName()
-		} else {
+		} else if entry.Name == "" {
 			entry.Name = repo
 		}
 	}
 
-	// Description
-	if entry.Summary == "" && r.GetDescription() != "" {
+	if (entry.Summary == "" || opts.Force) && r.GetDescription() != "" {
 		entry.Summary = strings.TrimSpace(r.GetDescription())
 	}
 
-	// Homepage (prefer repo homepage, else github page)
-	if entry.Homepage == "" {
+	if entry.Homepage == "" || opts.Force {
 		if hp := strings.TrimSpace(r.GetHomepage()); hp != "" {
 			entry.Homepage = hp
 		} else if r.GetHTMLURL() != "" {
@@ -67,24 +86,20 @@ func EnrichEntryFromGitHub(ctx context.Context, entry *Entry) error {
 		}
 	}
 
-	// Maintainer from owner
-	if entry.Maintainer == "" && r.GetOwner() != nil {
-		login := r.GetOwner().GetLogin()
-		if login != "" {
+	if (entry.Maintainer == "" || opts.Force) && r.GetOwner() != nil {
+		if login := r.GetOwner().GetLogin(); login != "" {
 			entry.Maintainer = login
 		}
 	}
 
-	// Categories from topics (+ language as soft hint)
-	if len(entry.Categories) == 0 {
+	if len(entry.Categories) == 0 || opts.Force {
 		topics, _, terr := client.Repositories.ListAllTopics(ctx, owner, repo)
 		if terr == nil && len(topics) > 0 {
 			entry.Categories = normalizeTopics(topics)
 		}
 	}
 
-	// Notes: stars, license, language (informational, only if notes empty)
-	if entry.Notes == "" {
+	if entry.Notes == "" || opts.Force {
 		var bits []string
 		if r.GetLanguage() != "" {
 			bits = append(bits, "lang:"+r.GetLanguage())
@@ -105,8 +120,7 @@ func EnrichEntryFromGitHub(ctx context.Context, entry *Entry) error {
 		}
 	}
 
-	// Latest release tag as version hint
-	if entry.Version == "" {
+	if entry.Version == "" || opts.Force {
 		rel, _, rerr := client.Repositories.GetLatestRelease(ctx, owner, repo)
 		if rerr == nil && rel != nil && rel.GetTagName() != "" {
 			entry.Version = rel.GetTagName()
@@ -118,6 +132,86 @@ func EnrichEntryFromGitHub(ctx context.Context, entry *Entry) error {
 	return nil
 }
 
+// RefreshPersonalFromGitHub walks all personal catalog apps and force-enriches
+// metadata from GitHub. onEvent is optional and called after each app.
+func RefreshPersonalFromGitHub(ctx context.Context, paths Paths, onEvent func(RefreshEvent)) (updated, skipped, failed int, errs []string) {
+	doc, err := LoadPersonal(paths)
+	if err != nil {
+		return 0, 0, 1, []string{err.Error()}
+	}
+	changed := false
+	for i := range doc.Apps {
+		e := &doc.Apps[i]
+		name := e.Executable
+		if name == "" {
+			name = e.Name
+		}
+		if name == "" {
+			name = e.ID
+		}
+		slug := e.Source.Slug
+
+		if e.Source.Type != "github" || strings.TrimSpace(slug) == "" {
+			skipped++
+			if onEvent != nil {
+				onEvent(RefreshEvent{Name: name, Status: "skipped", Error: "not a GitHub entry"})
+			}
+			continue
+		}
+		before := *e
+		if err := EnrichEntryFromGitHubOpts(ctx, e, EnrichOptions{Force: true}); err != nil {
+			failed++
+			msg := err.Error()
+			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			*e = before
+			if onEvent != nil {
+				onEvent(RefreshEvent{Name: name, Slug: slug, Status: "failed", Error: msg})
+			}
+			continue
+		}
+		if entryMetaChanged(before, *e) {
+			updated++
+			changed = true
+			if onEvent != nil {
+				onEvent(RefreshEvent{
+					Name: name, Slug: slug, Status: "updated",
+					Version: e.Version, Summary: TruncateSummary(e.Summary, 60),
+				})
+			}
+		} else {
+			skipped++
+			if onEvent != nil {
+				onEvent(RefreshEvent{
+					Name: name, Slug: slug, Status: "unchanged",
+					Version: e.Version, Summary: TruncateSummary(e.Summary, 60),
+				})
+			}
+		}
+	}
+	if changed {
+		if err := SavePersonal(paths, doc); err != nil {
+			return updated, skipped, failed + 1, append(errs, err.Error())
+		}
+	}
+	return updated, skipped, failed, errs
+}
+
+func entryMetaChanged(a, b Entry) bool {
+	if a.Summary != b.Summary || a.Homepage != b.Homepage || a.Maintainer != b.Maintainer ||
+		a.Notes != b.Notes || a.Version != b.Version || a.Name != b.Name {
+		return true
+	}
+	if len(a.Categories) != len(b.Categories) {
+		return true
+	}
+	for i := range a.Categories {
+		if a.Categories[i] != b.Categories[i] {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeTopics(topics []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(topics))
@@ -126,7 +220,6 @@ func normalizeTopics(topics []string) []string {
 		if t == "" {
 			continue
 		}
-		// title-case light: appimage -> AppImage is special-cased
 		key := strings.ToLower(t)
 		if seen[key] {
 			continue
@@ -139,3 +232,61 @@ func normalizeTopics(topics []string) []string {
 	}
 	return out
 }
+
+// TruncateSummary returns a single-line summary limited to maxRunes.
+func TruncateSummary(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	if maxRunes <= 0 {
+		maxRunes = 72
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	if maxRunes < 3 {
+		return string(r[:maxRunes])
+	}
+	return string(r[:maxRunes-1]) + "…"
+}
+
+// FormatPersonalListLine is kept for tests; CLI uses colored layout instead.
+func FormatPersonalListLine(e Entry, nameWidth int) string {
+	label := e.Executable
+	if label == "" {
+		label = e.Name
+	}
+	if label == "" {
+		label = e.ID
+	}
+	src := e.Source.Type
+	if e.Source.Slug != "" {
+		src = "github:" + e.Source.Slug
+	} else if e.Source.URL != "" {
+		src = "url:" + e.Source.URL
+	}
+	ver := e.Version
+	if ver == "" {
+		ver = "—"
+	}
+	if nameWidth < 12 {
+		nameWidth = 16
+	}
+	line := fmt.Sprintf("%-*s  %-10s  %s", nameWidth, label, ver, src)
+	var b strings.Builder
+	b.WriteString(line)
+	if sum := TruncateSummary(e.Summary, 72); sum != "" {
+		b.WriteString("\n  ")
+		b.WriteString(sum)
+	}
+	if len(e.Categories) > 0 {
+		cats := strings.Join(e.Categories, ", ")
+		if len([]rune(cats)) > 48 {
+			cats = string([]rune(cats)[:47]) + "…"
+		}
+		b.WriteString("\n  categories: ")
+		b.WriteString(cats)
+	}
+	return b.String()
+}
+

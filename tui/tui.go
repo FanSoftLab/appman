@@ -1,60 +1,29 @@
 // Package tui provides terminal UI utilities for the appman application.
 // It includes colorized output functions for consistent visual feedback across the CLI,
-// a progress bar implementation, and custom help templates for the urfave/cli framework.
-//
-// Color functions:
-//   - Yellow, Green, Blue, Red: Return functions that colorize text
-//
-// Progress bar:
-//   - NewProgressBar: Creates a new progress bar with the given total steps
-//   - Add: Increments the progress bar
-//   - Finish: Completes the progress bar
-//
-// Help template:
-//   - AppHelpTemplate: Returns a custom help template for urfave/cli
+// a progress bar implementation, and custom help templates for urfave/cli.
 package tui
 
 import (
 	"strings"
 
 	"github.com/fatih/color"
+	"github.com/mattn/go-runewidth"
 )
 
 var (
-	// Yellow returns a function that colorizes text in yellow.
 	Yellow = color.New(color.FgYellow).SprintFunc()
-	// Green returns a function that colorizes text in green.
-	Green = color.New(color.FgGreen).SprintFunc()
-	// Blue returns a function that colorizes text in blue.
-	Blue = color.New(color.FgBlue).SprintFunc()
-	// Red returns a function that colorizes text in red.
-	Red = color.New(color.FgRed).SprintFunc()
+	Green  = color.New(color.FgGreen).SprintFunc()
+	Blue   = color.New(color.FgBlue).SprintFunc()
+	Red    = color.New(color.FgRed).SprintFunc()
 )
 
-// PadLeft / PadRight pad s to visible width (ANSI color codes ignored).
-func PadRight(s string, width int) string {
-	n := VisibleWidth(s)
-	if n >= width {
-		return s
-	}
-	return s + strings.Repeat(" ", width-n)
-}
-
-func PadLeft(s string, width int) string {
-	n := VisibleWidth(s)
-	if n >= width {
-		return s
-	}
-	return strings.Repeat(" ", width-n) + s
-}
-
-// VisibleWidth returns the number of printable runes in s, excluding ANSI escapes.
-func VisibleWidth(s string) int {
-	n := 0
+// StripANSI removes CSI/ESC sequences so width can be measured on plain text.
+func StripANSI(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
 	inEsc := false
 	for _, r := range s {
 		if inEsc {
-			// CSI sequences end with a letter (0x40–0x7E)
 			if r >= 0x40 && r <= 0x7E {
 				inEsc = false
 			}
@@ -64,7 +33,45 @@ func VisibleWidth(s string) int {
 			inEsc = true
 			continue
 		}
-		n++
+		b.WriteRune(r)
 	}
-	return n
+	return b.String()
+}
+
+// VisibleWidth returns terminal cell width (CJK = 2), ignoring ANSI codes.
+func VisibleWidth(s string) int {
+	return runewidth.StringWidth(StripANSI(s))
+}
+
+// PadRight pads s to the given visible width (ANSI ignored for measurement).
+func PadRight(s string, width int) string {
+	n := VisibleWidth(s)
+	if n >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-n)
+}
+
+// PadLeft pads s to the given visible width.
+func PadLeft(s string, width int) string {
+	n := VisibleWidth(s)
+	if n >= width {
+		return s
+	}
+	return strings.Repeat(" ", width-n) + s
+}
+
+// Truncate truncates s to max visible cells, appending "…" if needed.
+func Truncate(s string, max int) string {
+	if max < 1 {
+		return ""
+	}
+	plain := StripANSI(s)
+	if runewidth.StringWidth(plain) <= max {
+		return s
+	}
+	if max == 1 {
+		return "…"
+	}
+	return runewidth.Truncate(plain, max, "…")
 }

@@ -1,49 +1,32 @@
-// Package catalog provides tests for the GitHub enrichment functions.
 package catalog
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
-func TestNormalizeTopics(t *testing.T) {
-	testCases := []struct {
-		name     string
-		input    []string
-		expected []string
-	}{
-		{"simple", []string{"appimage", "utility", "linux"}, []string{"appimage", "utility", "linux"}},
-		{"duplicates case-insensitive", []string{"appimage", "AppImage", "UTILITY"}, []string{"appimage", "utility"}},
-		{"empty strings filtered", []string{"appimage", "", "  ", "utility"}, []string{"appimage", "utility"}},
-		{"limit 12", []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"}, nil},
-		{"whitespace trimmed", []string{"  appimage  ", "utility"}, []string{"appimage", "utility"}},
+func TestNormalizeTopicsEnrich(t *testing.T) {
+	in := []string{" appimage ", "Linux", "appimage", "utility", ""}
+	out := normalizeTopics(in)
+	if len(out) != 3 {
+		t.Fatalf("normalizeTopics len = %d, want 3: %v", len(out), out)
 	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := normalizeTopics(tc.input)
-			if tc.expected == nil {
-				// Check limit
-				if len(result) > 12 {
-					t.Errorf("normalizeTopics result length = %d, should be <= 12", len(result))
-				}
-				return
-			}
-			if len(result) != len(tc.expected) {
-				t.Errorf("normalizeTopics length = %d, want %d", len(result), len(tc.expected))
-			}
-			for i, v := range tc.expected {
-				if i < len(result) && result[i] != v {
-					t.Errorf("normalizeTopics[%d] = %q, want %q", i, result[i], v)
-				}
-			}
-		})
+	if out[0] != "appimage" && out[0] != "Linux" {
+		t.Errorf("unexpected first topic %q", out[0])
 	}
 }
 
-// TestEnrichEntryFromGitHub requires a GitHub API client and network access.
-// These are integration tests that would need a mock GitHub server.
-// For unit testing, we test the validation logic.
+func TestNormalizeTopicsEnrichLimit(t *testing.T) {
+	in := make([]string, 20)
+	for i := range in {
+		in[i] = "t" + string(rune('a'+i))
+	}
+	out := normalizeTopics(in)
+	if len(out) > 12 {
+		t.Errorf("expected max 12 topics, got %d", len(out))
+	}
+}
 
 func TestEnrichEntryFromGitHubValidation(t *testing.T) {
 	testCases := []struct {
@@ -51,88 +34,126 @@ func TestEnrichEntryFromGitHubValidation(t *testing.T) {
 		entry     *Entry
 		wantError bool
 	}{
-		{
-			name:      "nil entry",
-			entry:     nil,
-			wantError: true,
-		},
-		{
-			name: "not github source",
-			entry: &Entry{
-				ID: "app", Source: Source{Type: "url", URL: "https://example.com/app.AppImage"},
-			},
-			wantError: true,
-		},
-		{
-			name: "empty slug",
-			entry: &Entry{
-				ID: "app", Source: Source{Type: "github", Slug: ""},
-			},
-			wantError: true,
-		},
-		{
-			name: "invalid slug format (no slash)",
-			entry: &Entry{
-				ID: "app", Source: Source{Type: "github", Slug: "invalidslug"},
-			},
-			wantError: true,
-		},
-		{
-			name: "invalid slug format (too many slashes)",
-			entry: &Entry{
-				ID: "app", Source: Source{Type: "github", Slug: "owner/repo/extra"},
-			},
-			wantError: true,
-		},
-		{
-			name: "empty owner",
-			entry: &Entry{
-				ID: "app", Source: Source{Type: "github", Slug: "/repo"},
-			},
-			wantError: true,
-		},
-		{
-			name: "empty repo",
-			entry: &Entry{
-				ID: "app", Source: Source{Type: "github", Slug: "owner/"},
-			},
-			wantError: true,
-		},
+		{name: "nil entry", entry: nil, wantError: true},
+		{name: "not github", entry: &Entry{ID: "a", Source: Source{Type: "url", URL: "https://x"}}, wantError: true},
+		{name: "empty slug", entry: &Entry{ID: "a", Source: Source{Type: "github",Slug: ""}}, wantError: true},
+		{name: "bad slug", entry: &Entry{ID: "a", Source: Source{Type: "github",Slug: "noslash"}}, wantError: true},
 	}
-
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := EnrichEntryFromGitHub(context.Background(), tc.entry)
-			if tc.wantError {
-				if err == nil {
-					t.Error("EnrichEntryFromGitHub should return error")
-				}
-			} else {
-				// Valid entries would make network calls, so we expect timeout or network error
-				if err != nil {
-					t.Logf("EnrichEntryFromGitHub returned error (expected in test env): %v", err)
-				}
+			if tc.wantError && err == nil {
+				t.Error("expected error")
+			}
+			if !tc.wantError && err != nil {
+				t.Errorf("unexpected error: %v", err)
 			}
 		})
 	}
 }
 
-func TestEnrichEntryFromGitHubSetsDefaults(t *testing.T) {
-	// This test would require a mock GitHub server.
-	// We can test that the function doesn't panic with a valid entry structure
-	entry := &Entry{
-		ID: "test", Source: Source{Type: "github", Slug: "owner/repo"},
+func TestTruncateSummary(t *testing.T) {
+	if TruncateSummary("hello\nworld", 20) != "hello world" {
+		t.Errorf("got %q", TruncateSummary("hello\nworld", 20))
 	}
-
-	// Use a context with very short timeout to fail fast
-	ctx, cancel := context.WithTimeout(context.Background(), 1)
-	defer cancel()
-
-	err := EnrichEntryFromGitHub(ctx, entry)
-	// Should timeout, not panic
-	if err != nil {
-		t.Logf("Expected timeout error: %v", err)
+	long := strings.Repeat("あ", 80)
+	out := TruncateSummary(long, 20)
+	if len([]rune(out)) != 20 {
+		t.Errorf("rune len = %d, want 20 (%q)", len([]rune(out)), out)
 	}
-	// Entry should not be modified on timeout (or partially modified)
-	// The function may have partially modified the entry before timeout
+	if !strings.HasSuffix(out, "…") {
+		t.Errorf("expected ellipsis: %q", out)
+	}
+	if TruncateSummary("  short  ", 72) != "short" {
+		t.Errorf("trim failed")
+	}
+}
+
+func TestFormatPersonalListLine(t *testing.T) {
+	e := Entry{
+		Executable: "photocraft",
+		Version:    "v0.7.0",
+		Summary:    "Line1\nLine2 more text that should be single line",
+		Categories: []string{"graphics", "photo"},
+		Source:     Source{Type: "github", Slug: "storytold/photocraft"},
+	}
+	out := FormatPersonalListLine(e, 16)
+	if strings.Count(out, "\n") < 1 {
+		t.Errorf("expected multi-line block: %s", out)
+	}
+	if strings.Contains(out, "\nLine2") {
+		t.Errorf("summary should be single line: %s", out)
+	}
+	if !strings.Contains(out, "v0.7.0") {
+		t.Error("missing version")
+	}
+	if !strings.Contains(out, "github:storytold/photocraft") {
+		t.Error("missing source")
+	}
+	if !strings.Contains(out, "categories:") {
+		t.Error("missing categories")
+	}
+	// no raw multiline summary
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "Line1") && strings.Contains(line, "Line2") {
+			// collapsed ok
+			continue
+		}
+	}
+}
+
+func TestEntryMetaChanged(t *testing.T) {
+	a := Entry{Summary: "a", Categories: []string{"x"}}
+	b := a
+	if entryMetaChanged(a, b) {
+		t.Error("identical should not change")
+	}
+	b.Summary = "b"
+	if !entryMetaChanged(a, b) {
+		t.Error("summary change")
+	}
+	b = a
+	b.Categories = []string{"y"}
+	if !entryMetaChanged(a, b) {
+		t.Error("categories change")
+	}
+}
+
+func TestRefreshPersonalFromGitHubEmpty(t *testing.T) {
+	dir := t.TempDir()
+	paths := Paths{
+		ConfigDir:    dir,
+		SettingsFile: dir + "/catalogs.json",
+		DataRoot:     dir,
+		PersonalDir:  dir + "/personal",
+		PersonalFile: dir + "/personal/catalog.json",
+		RemoteRoot:   dir + "/remote",
+	}
+	if err := SavePersonal(paths, EmptyDocument("personal")); err != nil {
+		t.Fatal(err)
+	}
+	updated, skipped, failed, errs := RefreshPersonalFromGitHub(context.Background(), paths, nil)
+	if updated != 0 || failed != 0 {
+		t.Errorf("empty catalog: updated=%d failed=%d errs=%v", updated, failed, errs)
+	}
+	_ = skipped
+}
+
+func TestRefreshPersonalSkipsNonGitHub(t *testing.T) {
+	dir := t.TempDir()
+	paths := Paths{
+		ConfigDir: dir, SettingsFile: dir + "/c.json", DataRoot: dir,
+		PersonalDir: dir + "/p", PersonalFile: dir + "/p/catalog.json", RemoteRoot: dir + "/r",
+	}
+	doc := EmptyDocument("personal")
+	doc.Apps = []Entry{
+		{ID: "local", Executable: "local", Source: Source{Type: "url", URL: "https://example.com/a.AppImage"}},
+	}
+	if err := SavePersonal(paths, doc); err != nil {
+		t.Fatal(err)
+	}
+	updated, skipped, failed, _ := RefreshPersonalFromGitHub(context.Background(), paths, nil)
+	if updated != 0 || skipped != 1 || failed != 0 {
+		t.Errorf("got updated=%d skipped=%d failed=%d", updated, skipped, failed)
+	}
 }

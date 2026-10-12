@@ -1,10 +1,7 @@
 package index
 
 import (
-	"context"
 
-	"appman/config"
-	"appman/types"
 )
 
 // ExampleGetAppmanReleases demonstrates fetching release metadata from the Appman catalog.

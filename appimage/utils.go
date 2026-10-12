@@ -829,60 +829,127 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 	apps, err := List(config)
 
 	updatedApps := []string{}
+	failedApps := []string{}
+	upToDate := 0
 
 	if err != nil {
 		return updatedApps, fmt.Errorf("list apps: %w", err)
 	}
 
-	// Bulk update is always non-interactive (apt-like), even if caller passed silent=false.
-	// Individual `appman update <name>` can still prompt when not using --silent.
+	// Bulk update is always non-interactive (apt-like).
 	silent = true
 
+	total := len(apps)
+	fmt.Printf("\n%s  Checking %s installed app(s) for updates\n", tui.Blue("◆"), tui.Yellow(fmt.Sprintf("%d", total)))
+	if dryRun {
+		fmt.Printf("%s  Dry-run mode\n", tui.Blue("ℹ"))
+	}
+	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+
+	const statusCol = 48 // column where status text starts (approx, plain-text width)
+
 	for i := range apps {
-		appsFormatted := fmt.Sprintf("[%s]", apps[i].Executable)
-		fmt.Printf("%s%s Checking for updates\n", tui.Blue("[update]"), tui.Yellow(appsFormatted))
+		name := apps[i].Executable
+		ver := apps[i].Version
+		if ver == "" {
+			ver = "—"
+		}
+
+		// Left part without trailing newline — status is appended on the same line
+		// when the check is fast (up to date). Downloads print below, then a result line.
+		tui.ResetEphemeralLines()
+		leftPlain := fmt.Sprintf("  →  %-20s  %-14s", name, ver)
+		fmt.Printf("  %s  %-20s  %-14s", tui.Blue("→"), tui.Yellow(name), tui.Blue(ver))
 
 		options := types.Options{
-			Name:       apps[i].Executable,
-			Executable: apps[i].Executable,
+			Name:       name,
+			Executable: name,
 			Silent:     silent,
 		}
-		_, err := update(ctx, options, config)
+		app, err := update(ctx, options, config)
 
 		if err != nil {
 			if errors.Is(err, exceptions.ErrUpToDate) {
-				fmt.Printf("%s%s Already up to date\n", tui.Blue("[update]"), tui.Green(appsFormatted))
+				fmt.Printf("%s\n", upgradeStatusPad(leftPlain, statusCol)+tui.Green("✓  up to date"))
+				upToDate++
 			} else {
-				fmt.Printf("%s%s Failed: %s\n", tui.Blue("[update]"),
-					tui.Red(appsFormatted), tui.Yellow(err.Error()))
+				tui.ClearEphemeralOutput()
+				fmt.Print("\033[1A\033[2K\r")
+				fmt.Printf("  %s  %-20s  %-14s%s\n",
+					tui.Blue("→"),
+					tui.Yellow(name),
+					tui.Blue(ver),
+					upgradeStatusPad(leftPlain, statusCol)+tui.Red("✗  failed"),
+				)
+				fmt.Printf("      %s\n", err.Error())
+				failedApps = append(failedApps, name)
 			}
 		} else {
-			fmt.Printf("%s%s Updated successfully\n", tui.Blue("[update]"), tui.Green(appsFormatted))
+			newVer := ""
+			if app != nil && app.Version != "" {
+				newVer = app.Version
+			}
+			// Erase download/progress lines and the pending name row, then one clean result line.
+			tui.ClearEphemeralOutput()
+			fmt.Print("\033[1A\033[2K\r") // pending row
 
-			updatedApps = append(updatedApps, apps[i].Executable)
+			verShown := ver
+			if newVer != "" && newVer != ver {
+				verShown = ver + " → " + newVer
+			} else if newVer != "" {
+				verShown = newVer
+			}
+			resultPlain := fmt.Sprintf("  →  %-20s  %-14s", name, truncateUpgradeVer(verShown, 28))
+			fmt.Printf("  %s  %-20s  %-14s%s\n",
+				tui.Blue("→"),
+				tui.Yellow(name),
+				tui.Green(truncateUpgradeVer(verShown, 28)),
+				upgradeStatusPad(resultPlain, statusCol)+tui.Green("✓  updated"),
+			)
+			updatedApps = append(updatedApps, name)
 		}
 	}
 
-	if len(updatedApps) == 0 {
-		fmt.Printf("\n%s  All AppImages are up to date.\n", tui.Green("✓"))
-	} else {
-		fmt.Printf("\n%s  Updated %d app(s): %s\n", tui.Green("✓"), len(updatedApps), strings.Join(updatedApps, ", "))
+	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+	fmt.Printf("%s  %s updated · %s up to date · %s failed\n",
+		tui.Green("✓"),
+		tui.Green(fmt.Sprintf("%d", len(updatedApps))),
+		tui.Blue(fmt.Sprintf("%d", upToDate)),
+		tui.Red(fmt.Sprintf("%d", len(failedApps))),
+	)
+	if len(updatedApps) > 0 {
+		fmt.Printf("   %s  %s\n", tui.Blue("updated:"), strings.Join(updatedApps, ", "))
 	}
+	if len(failedApps) > 0 {
+		fmt.Printf("   %s  %s\n", tui.Red("failed:"), strings.Join(failedApps, ", "))
+	}
+	fmt.Println()
 
 	return updatedApps, nil
 }
 
-// Update checks for and applies an update to a single AppImage.
-// It's a safe wrapper around the internal update logic that handles the "up-to-date" case
-// by printing a message and returning nil instead of an error.
-//
-// Parameters:
-//   - ctx: Context for HTTP requests and cancellation.
-//   - options: Options specifying the app to update and behavior flags (silent, force-remove, etc.).
-//   - config: The appman configuration containing store paths.
-//
-// Returns an error if the update fails (other than "up-to-date"), or nil on success
-// or if the app is already up-to-date.
+// upgradeStatusPad returns spaces so that status text starts near statusCol.
+func upgradeStatusPad(leftPlain string, statusCol int) string {
+	w := len([]rune(leftPlain))
+	pad := statusCol - w
+	if pad < 2 {
+		pad = 2
+	}
+	return strings.Repeat(" ", pad)
+}
+
+func truncateUpgradeVer(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max < 2 {
+		return string(r[:max])
+	}
+	return string(r[:max-1]) + "…"
+}
+
+
 func Update(ctx context.Context, options types.Options, config config.Store) error {
 	app, err := update(ctx, options, config)
 	if err != nil {
@@ -923,7 +990,7 @@ func RemoveAndInstall(ctx context.Context, options types.InstallOptions, config 
 	}
 	oldFile := app.Filepath
 
-	err := Remove(types.RemoveOptions{Executable: app.Executable}, config)
+	err := Remove(types.RemoveOptions{Executable: app.Executable, Silent: true}, config)
 	if err != nil {
 		return nil, err
 	}
@@ -1067,6 +1134,16 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 	if err != nil {
 		logger.Warnf("failed to check update info: %v", err)
 		hasUpdInfo = false
+	}
+
+	// Prefer GitHub/catalog source when a newer tagged release is available.
+	// This avoids hanging zsync and ensures the index Version field is updated.
+	if app.Source.Identifier == SourceGitHub || app.Source.Identifier == SourceAppmanIndex {
+		asset, ver, cerr := checkForNewerVersion(ctx, app, options, config)
+		if cerr == nil && asset != nil {
+			logger.Debugf("Source reports newer version for %s (%s) — using source update", app.Executable, ver)
+			return handleFallbackUpdate(ctx, options, config, app)
+		}
 	}
 
 	tryZsync := hasUpdInfo && !options.NoAppImageUpdate
@@ -1390,35 +1467,64 @@ func handleNoUpdateInfo(options types.Options, app *AppImage) (*AppImage, error)
 	return nil, errors.New("appimage has no update information")
 }
 
-func handleAppImageUpdate(_ context.Context, _ types.Options, config config.Store, app *AppImage) (*AppImage, error) {
+func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.Store, app *AppImage) (*AppImage, error) {
 	logger.Debugf("Creating new updater instance from %s", app.Filepath)
 
-	updater, err := au.NewUpdaterFor(app.Filepath)
-	if err != nil {
-		return app, err
+	type zsyncOut struct {
+		path string
+		err  error
 	}
+	ch := make(chan zsyncOut, 1)
+	go func() {
+		updater, err := au.NewUpdaterFor(app.Filepath)
+		if err != nil {
+			ch <- zsyncOut{err: err}
+			return
+		}
+		logger.Debugf("Checking for updates")
+		hasUpdates, err := updater.Lookup()
+		if err != nil {
+			ch <- zsyncOut{err: err}
+			return
+		}
+		if !hasUpdates {
+			ch <- zsyncOut{err: exceptions.ErrUpToDate}
+			return
+		}
+		logger.Debugf("Downloading updates for %s", app.Executable)
+		newFileName, err := updater.Download()
+		if err != nil {
+			ch <- zsyncOut{err: fmt.Errorf("download update: %w", err)}
+			return
+		}
+		ch <- zsyncOut{path: newFileName}
+	}()
 
-	logger.Debugf("Checking for updates")
-
-	hasUpdates, err := updater.Lookup()
-	if err != nil {
-		return app, err
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	timeout := 90 * time.Second
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 
-	if !hasUpdates {
-		return app, exceptions.ErrUpToDate
-	}
-
-	logger.Debugf("Downloading updates for %s", app.Executable)
-
-	newFileName, err := updater.Download()
-	if err != nil {
-		return nil, fmt.Errorf("download update: %w", err)
+	var newFileName string
+	select {
+	case <-ctx.Done():
+		return app, fmt.Errorf("AppImageUpdate cancelled — try: appman update %s --no-au", app.Executable)
+	case <-timer.C:
+		return app, fmt.Errorf("AppImageUpdate timed out after %s — try: appman update %s --no-au", timeout, app.Executable)
+	case out := <-ch:
+		if out.err != nil {
+			return app, out.err
+		}
+		newFileName = out.path
 	}
 
 	fmt.Print("\n")
 	app.Filepath = newFileName
 	app.UpdatedAt = helpers.NowRFC3339()
+	// zsync often leaves Version unchanged — refresh from GitHub when possible
+	refreshVersionFromSource(app)
 
 	// Keep ~/.local/bin/<executable> pointing at the updated file (zsync may write a new path).
 	if err := createBinSymlink(types.InstallOptions{Executable: app.Executable}, config, newFileName); err != nil {
@@ -1431,14 +1537,10 @@ func handleAppImageUpdate(_ context.Context, _ types.Options, config config.Stor
 		app.Size = formatBytes(fileInfo.Size())
 	}
 
-	// zsync does not always expose a new version tag — only record history when
-	// the Version field actually changes (source-based updates handle this in UpdateInPlace).
-
 	wasIntegrated := app.Integrated || app.DesktopFile != ""
 	_ = os.Remove(app.IconPath)
 	_ = os.Remove(app.DesktopFile)
 	app.ExtractThumbnail(config.IconStore)
-	// Re-apply previous integration choice without prompting
 	if wasIntegrated {
 		app.forceIntegrate = true
 		app.Integrated = true
@@ -1447,14 +1549,17 @@ func handleAppImageUpdate(_ context.Context, _ types.Options, config config.Stor
 		app.Integrated = false
 	}
 	if err := app.ProcessDesktopFile(config); err != nil {
-		// Keep the updated binary even if .desktop is missing
 		logger.Warnf("Desktop integration skipped after zsync for %s: %v", app.Executable, err)
 		fmt.Printf("%s  Desktop integration skipped (%s)\n", tui.Yellow("!"), err.Error())
 		app.Integrated = false
 	}
 
+	// Record history when version is known
+	app.UpdateHistory = appendHistoryUpdate(normalizeHistoryEntries(app.UpdateHistory), app.Version, app.UpdatedAt, app.Size)
+
 	return saveUpdatedApp(app, config)
 }
+
 
 // appendHistoryUpdate appends an "update" event for the version that is now installed.
 // Skips the entry if the last history event is already the same version with action update.
@@ -1500,6 +1605,35 @@ func saveUpdatedApp(app *AppImage, config config.Store) (*AppImage, error) {
 	}
 
 	return app, nil
+}
+
+
+// refreshVersionFromSource updates app.Version from GitHub latest release when possible.
+func refreshVersionFromSource(app *AppImage) {
+	if app == nil || app.Source.Identifier != SourceGitHub {
+		return
+	}
+	slug := strings.TrimSpace(app.Source.Meta.Slug)
+	if slug == "" || strings.Count(slug, "/") != 1 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	result, err := index.GitHubFetchLatestReleaseOpts(ctx, index.GitHubFetchOptions{
+		Slug:               slug,
+		PreferredAssetName: app.Source.Meta.AssetName,
+		AssetPattern:       app.Source.Meta.AssetPattern,
+	})
+	if err != nil || result.Version == "" {
+		return
+	}
+	if app.Version != result.Version {
+		logger.Debugf("Refreshed version for %s: %s → %s", app.Executable, app.Version, result.Version)
+		app.Version = result.Version
+	}
+	if result.UpdatedAt != "" {
+		app.UpdatedAt = result.UpdatedAt
+	}
 }
 
 // checkIfUpdateInformationExists checks if the appimage contains Update Information

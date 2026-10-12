@@ -243,17 +243,7 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 	}
 
 	fit := func(s string, max int) string {
-		if max < 1 {
-			return ""
-		}
-		r := []rune(s)
-		if len(r) <= max {
-			return s
-		}
-		if max == 1 {
-			return "…"
-		}
-		return string(r[:max-1]) + "…"
+		return tui.Truncate(s, max)
 	}
 
 	// refreshSearch runs the engine. Call ONLY when query/filter changes.
@@ -443,9 +433,7 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		b.WriteString(tui.Yellow("↑/↓"))
 		b.WriteString(" move")
 		b.WriteString("  ·  ")
-		b.WriteString(tui.Yellow("Tab"))
-		b.WriteString("/")
-		b.WriteString(tui.Yellow("F3"))
+		b.WriteString(tui.Yellow("Enter"))
 		b.WriteString(" install")
 		b.WriteString("  ·  ")
 		b.WriteString(tui.Yellow("Esc"))
@@ -476,7 +464,8 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		}
 		key := buf[:n]
 
-		// Helper: run install for current selection, then return to search UI.
+		// Helper: run install for current selection, then ALWAYS return to search UI
+		// (including when the user cancels any prompt during install).
 		doInstall := func() {
 			if selectedIdx < 0 || selectedIdx >= len(results) {
 				return
@@ -486,26 +475,32 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 				return
 			}
 			fmt.Print(showCursor)
-			term.Restore(fd, oldState)
+			_ = term.Restore(fd, oldState)
 			fmt.Print(clear)
 
 			errInstall := installCatalogApp(eng.mirror, app)
 			installedSet = getInstalledExecutables()
-			if errInstall != nil {
-				if !errors.Is(errInstall, exceptions.ErrSilenceRequested) &&
-					!errors.Is(errInstall, exceptions.ErrUserAborted) &&
-					!errors.Is(errInstall, exceptions.ErrInterrupt) {
-					fmt.Printf("%s  %s\n", tui.Red("✗"), errInstall.Error())
-				}
+
+			cancelled := errInstall != nil && isInstallCancelled(errInstall)
+			if errInstall != nil && !cancelled {
+				fmt.Printf("%s  %s\n", tui.Red("✗"), errInstall.Error())
 			}
+			if cancelled {
+				fmt.Printf("\n%s  Install cancelled\n", tui.Blue("ℹ"))
+			}
+
+			fmt.Printf("\n%s  Press Enter to return to search…\n", tui.Blue("→"))
+			waitEnter()
 
 			var errRaw error
 			oldState, errRaw = term.MakeRaw(fd)
 			if errRaw != nil {
+				fmt.Printf("%s  Could not restore search UI (%v). Exiting search.\n", tui.Yellow("!"), errRaw)
 				err = errRaw
 				return
 			}
 			fmt.Print(hideCursor)
+			fmt.Print(clear)
 			render()
 		}
 
@@ -562,13 +557,16 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		}
 
 		switch key[0] {
-		case 9: // Tab → install selected
+		case 13, 10: // Enter → install selected
 			doInstall()
 			if err != nil {
 				return fmt.Errorf("failed to set raw mode: %w", err)
 			}
-		case 13, 10: // Enter — ignored (use Tab / F3 to install)
-			continue
+		case 9: // Tab — keep as alias for install
+			doInstall()
+			if err != nil {
+				return fmt.Errorf("failed to set raw mode: %w", err)
+			}
 		case 27: // Esc — clear TUI so shell prompt is clean
 			fmt.Print(clear)
 			fmt.Print(showCursor)
@@ -607,6 +605,38 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 }
 
 
+
+
+func isInstallCancelled(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, exceptions.ErrSilenceRequested) ||
+		errors.Is(err, exceptions.ErrUserAborted) ||
+		errors.Is(err, exceptions.ErrInterrupt) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"interrupt", "aborted", "cancelled", "canceled", "silence"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitEnter() {
+	buf := make([]byte, 1)
+	for {
+		n, err := os.Stdin.Read(buf)
+		if err != nil || n == 0 {
+			return
+		}
+		if buf[0] == 10 || buf[0] == 13 {
+			return
+		}
+	}
+}
 
 func formatPreviewPanel(app types.AppmanIndex, col int, installedSet map[string]struct{}) string {
 	isInstalled := isAppInstalled(app, installedSet)
@@ -686,7 +716,7 @@ func formatPreviewPanel(app types.AppmanIndex, col int, installedSet map[string]
 	if isInstalled {
 		b.WriteString("✓ already installed")
 	} else {
-		b.WriteString("Tab/F3 · install")
+		b.WriteString("Enter · install")
 	}
 	return b.String()
 }
@@ -696,14 +726,25 @@ func splitPreviewLines(str string, size int) []string {
 	if size < 8 {
 		size = 40
 	}
-	runes := []rune(str)
 	var out []string
-	for i := 0; i < len(runes); i += size {
-		end := i + size
-		if end > len(runes) {
-			end = len(runes)
+	rest := str
+	for rest != "" {
+		// Take a prefix whose visible width <= size
+		rs := []rune(rest)
+		lo, hi := 1, len(rs)
+		best := 1
+		for lo <= hi {
+			mid := (lo + hi) / 2
+			w := tui.VisibleWidth(string(rs[:mid]))
+			if w <= size {
+				best = mid
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
 		}
-		out = append(out, string(runes[i:end]))
+		out = append(out, string(rs[:best]))
+		rest = string(rs[best:])
 	}
 	return out
 }
@@ -993,14 +1034,7 @@ func orDash(s string) string {
 }
 
 func trunc(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	if max <= 1 {
-		return string(r[:max])
-	}
-	return string(r[:max-1]) + "…"
+	return tui.Truncate(s, max)
 }
 
 func stripTags(s string) string {

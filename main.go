@@ -597,6 +597,7 @@ APPS IN LOCAL CATALOG (GitHub only; install not required if --slug is set)
 
 PERSONAL (same catalog; shortcuts)
   appman catalog personal show
+  appman catalog personal refresh
   appman catalog personal add --slug owner/repo [-e name]
   appman catalog personal add <installed-github-app>
   appman catalog personal remove <appname>
@@ -702,7 +703,12 @@ Examples:
 				Name:  "personal",
 				Usage: "Manage your personal catalog (GitHub apps only)",
 				Subcommands: []*cli.Command{
-					{Name: "show", Aliases: []string{"list", "ls"}, Usage: "Show personal catalog apps", Action: catalogPersonalShowCli},
+					{Name: "show", Aliases: []string{"list", "ls"}, Usage: "Show personal catalog apps",
+						Flags: []cli.Flag{
+							&cli.BoolFlag{Name: "verbose", Aliases: []string{"v"}, Usage: "Show description and categories under each app"},
+						},
+						Action: catalogPersonalShowCli},
+					{Name: "refresh", Usage: "Re-fetch summary/categories/version from GitHub for all personal apps", Action: catalogPersonalRefreshCli},
 					{Name: "add", Usage: "Add app (installed name or --slug owner/repo)", ArgsUsage: "[appname]",
 						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "slug", Usage: "GitHub owner/repo (required if app not installed from GitHub)"},

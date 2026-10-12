@@ -15,9 +15,9 @@ func TestVisibleWidth(t *testing.T) {
 	}{
 		{"empty string", "", 0},
 		{"simple ASCII", "hello", 5},
-		{"unicode characters", "hello 世界", 7},               // 5 ASCII + 2 wide chars
+		{"unicode characters", "hello 世界", 10},              // 5 ASCII + space + 2×2 CJK
 		{"ANSI color codes", "\x1b[31mred\x1b[0m", 3},       // "red" without ANSI
-		{"ANSI with unicode", "\x1b[32mgreen 世界\x1b[0m", 7}, // "green 世界" without ANSI
+		{"ANSI with unicode", "\x1b[32mgreen 世界\x1b[0m", 12}, // "green 世界" = 5+1+4
 		{"only ANSI codes", "\x1b[31m\x1b[0m", 0},
 		{"multiple ANSI codes", "\x1b[1m\x1b[31mbold red\x1b[0m", 8},
 		{"spaces", "  hello  ", 9},

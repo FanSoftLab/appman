@@ -3,13 +3,11 @@ package catalog
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestFetchDocumentHTTP(t *testing.T) {
@@ -510,7 +508,7 @@ func TestRemoteDir(t *testing.T) {
 	}
 }
 
-func TestEnsureDir(t *testing.T) {
+func TestEnsureDirRemote(t *testing.T) {
 	tempDir := t.TempDir()
 	dir := filepath.Join(tempDir, "sub", "dir")
 

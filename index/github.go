@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"appman/config"
+	"appman/internal/githubutil"
 	"appman/internal/helpers"
 	"appman/types"
 	"github.com/google/go-github/v31/github"
@@ -27,9 +28,10 @@ import (
 // Large repos (FreeCAD, etc.) can return huge release payloads — never hang forever.
 const githubHTTPTimeout = 20 * time.Second
 
-// newGitHubClient returns a go-github client with a bounded HTTP timeout.
+// newGitHubClient returns a go-github client with a bounded HTTP timeout
+// and optional authentication via GITHUB_TOKEN / GH_TOKEN / APPMAN_GITHUB_TOKEN.
 func newGitHubClient() *github.Client {
-	return github.NewClient(&http.Client{Timeout: githubHTTPTimeout})
+	return githubutil.NewClient(githubHTTPTimeout)
 }
 
 // withGitHubTimeout ensures the context has a deadline for GitHub API work.
@@ -78,8 +80,12 @@ func parseGitHubSlug(from string) (owner, repo string, err error) {
 }
 
 // isAppImageAsset returns true if the name looks like an AppImage file.
+// Excludes .zsync companions and other non-installable artifacts.
 func isAppImageAsset(name string) bool {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if strings.Contains(lower, ".zsync") {
+		return false
+	}
 	return strings.HasSuffix(lower, ".appimage")
 }
 

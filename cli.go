@@ -20,6 +20,7 @@ import (
 	"appman/config"
 	"appman/daemon"
 	"appman/exceptions"
+	"appman/internal/githubutil"
 	"appman/internal/helpers"
 	"appman/search"
 	"appman/tui"
@@ -273,6 +274,17 @@ func showConfig(configPath string) error {
 	fmt.Printf("  %-20s %s\n", "integrate", cfg.Integrate)
 	fmt.Printf("  %-20s %q\n\n", "appimagesuffix", cfg.AppImageSuffix)
 
+
+	fmt.Printf("%s\n", tui.Yellow("GitHub"))
+	tokDisplay := cfg.GitHubToken
+	srcLabel := "config"
+	if githubutil.TokenFromEnv() != "" {
+		tokDisplay = githubutil.TokenFromEnv()
+		srcLabel = "env (overrides config)"
+	}
+	fmt.Printf("  %-20s %s  [%s]\n\n", "github_token", githubutil.MaskToken(tokDisplay), srcLabel)
+
+	fmt.Printf("%s  Set token:      %s\n", tui.Blue("ℹ"), tui.Yellow("appman config --set github_token=ghp_…"))
 	fmt.Printf("%s  Change a value: %s\n", tui.Blue("ℹ"), tui.Yellow("appman config --set key=value"))
 	fmt.Printf("%s  Reset to defaults: %s\n", tui.Blue("ℹ"), tui.Yellow("appman config --reset"))
 
@@ -317,8 +329,11 @@ func setConfigValue(configPath, keyValue string) error {
 		cfg.Integrate = value
 	case "appimagesuffix", "appimage_suffix":
 		cfg.AppImageSuffix = value
+	case "githubtoken", "github_token", "github-token":
+		cfg.GitHubToken = value
+		githubutil.SetConfigToken(value)
 	default:
-		validKeys := []string{"mirror", "mirrorroot", "localstore", "iconstore", "indexstore", "applicationstore", "customicontheme", "integrate", "appimagesuffix"}
+		validKeys := []string{"mirror", "mirrorroot", "localstore", "iconstore", "indexstore", "applicationstore", "customicontheme", "integrate", "appimagesuffix", "github_token"}
 		return fmt.Errorf("unknown config key: %q\nvalid keys: %s", key, strings.Join(validKeys, ", "))
 	}
 
@@ -327,7 +342,11 @@ func setConfigValue(configPath, keyValue string) error {
 		return fmt.Errorf("write config: %w", err)
 	}
 
-	fmt.Printf("%s  Updated %s = %s\n", tui.Green("✓"), tui.Yellow(key), value)
+	display := value
+	if key == "githubtoken" || key == "github_token" || key == "github-token" {
+		display = githubutil.MaskToken(value)
+	}
+	fmt.Printf("%s  Updated %s = %s\n", tui.Green("✓"), tui.Yellow(key), display)
 	return nil
 }
 
@@ -969,42 +988,69 @@ func catalogListCli(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
+
 	fmt.Printf("\n%s  Application catalogs\n", tui.Blue("◆"))
-	fmt.Println(tui.Blue(strings.Repeat("─", 78)))
-	fmt.Printf("%-10s %-4s %-14s %6s %-10s %s\n", "SOURCE", "PRI", "ID", "APPS", "STATUS", "ORIGIN")
-	fmt.Println(strings.Repeat("─", 78))
+	fmt.Println(tui.Blue(strings.Repeat("─", 72)))
+	fmt.Printf("  %s  %s  %s  %s  %s  %s\n",
+		tui.Blue(padRight("SOURCE", 10)),
+		tui.Blue(padRight("PRI", 5)),
+		tui.Blue(padRight("ID", 14)),
+		tui.Blue(padRight("APPS", 6)),
+		tui.Blue(padRight("STATUS", 10)),
+		tui.Blue("ORIGIN"),
+	)
+	fmt.Println(tui.Blue(strings.Repeat("─", 72)))
+
 	remotePri := 0
 	for _, r := range rows {
-		st := "disabled"
+		st := tui.Red("disabled")
 		if r.Enabled {
-			st = "enabled"
+			st = tui.Green("enabled")
 		}
 		apps := "—"
 		if r.Apps >= 0 {
-			apps = fmt.Sprintf("%d", r.Apps)
+			apps = tui.Green(fmt.Sprintf("%d", r.Apps))
 		}
 		origin := r.Origin
 		if len(origin) > 36 {
-			origin = origin[:33] + "..."
+			origin = origin[:33] + "…"
 		}
 		pri := "—"
+		src := r.Source
 		if r.Source == "remote" {
 			remotePri++
 			pri = fmt.Sprintf("%d", remotePri)
+			src = tui.Yellow(r.Source)
 		} else if r.Source == "personal" {
 			pri = "0"
+			src = tui.Yellow(r.Source)
 		} else if r.Source == "official" {
 			pri = "last"
+			src = tui.Blue(r.Source)
 		}
-		fmt.Printf("%-10s %-4s %-14s %6s %-10s %s\n", r.Source, pri, r.ID, apps, st, origin)
+		fmt.Printf("  %s  %s  %s  %s  %s  %s\n",
+			tui.PadRight(src, 10),
+			tui.PadRight(pri, 5),
+			tui.PadRight(r.ID, 14),
+			tui.PadRight(apps, 6),
+			tui.PadRight(st, 10),
+			origin,
+		)
 	}
+
 	s, _ := m.Settings()
+	fmt.Println(tui.Blue(strings.Repeat("─", 72)))
 	if !s.AnyEnabled() {
-		fmt.Printf("\n%s  All catalogs are disabled.\n", tui.Yellow("!"))
+		fmt.Printf("%s  All catalogs are disabled — enable one to search/install.\n", tui.Yellow("!"))
 	}
-	fmt.Printf("\n%s  Priority: personal (0) → remotes (1..) → official (last)\n", tui.Blue("ℹ"))
-	fmt.Printf("   Manage:  appman catalog enable|disable|add|remove|move|edit|personal …\n")
-	fmt.Printf("   Help:    appman catalog --help\n\n")
+	fmt.Printf("%s  Priority: %s → %s → %s\n",
+		tui.Blue("ℹ"),
+		tui.Yellow("personal"),
+		tui.Yellow("remotes"),
+		tui.Yellow("official"),
+	)
+	fmt.Printf("   Manage:  %s\n", tui.Yellow("appman catalog enable|disable|add|remove|move|edit|personal"))
+	fmt.Printf("   Help:    %s\n\n", tui.Yellow("appman catalog --help"))
 	return nil
 }
 
@@ -1146,41 +1192,202 @@ func catalogPersonalShowCli(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\n%s  Personal catalog (%d apps)\n", tui.Blue("◆"), len(doc.Apps))
-	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
+
+	verbose := c.Bool("verbose")
+
+	fmt.Printf("\n%s  Personal catalog  ·  %s\n",
+		tui.Blue("◆"), tui.Green(fmt.Sprintf("%d apps", len(doc.Apps))))
+
 	if len(doc.Apps) == 0 {
-		fmt.Printf("%s  Empty. Add with: appman catalog personal add <appname>\n\n", tui.Blue("ℹ"))
+		fmt.Println(tui.Blue(strings.Repeat("─", 56)))
+		fmt.Printf("%s  Empty — add with:\n", tui.Blue("ℹ"))
+		fmt.Printf("   %s\n\n", tui.Yellow("appman catalog personal add --slug owner/repo"))
 		return nil
 	}
-	for _, e := range doc.Apps {
-		src := e.Source.Type
-		if e.Source.Slug != "" {
-			src += ":" + e.Source.Slug
-		} else if e.Source.URL != "" {
-			src += ":" + e.Source.URL
+
+	apps := make([]catalog.Entry, len(doc.Apps))
+	copy(apps, doc.Apps)
+	sort.Slice(apps, func(i, j int) bool {
+		a, b := personalEntryLabel(apps[i]), personalEntryLabel(apps[j])
+		return strings.ToLower(a) < strings.ToLower(b)
+	})
+
+	if verbose {
+		// Card-style: one app per block, easy to scan
+		fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+		for i, e := range apps {
+			if i > 0 {
+				fmt.Println()
+			}
+			name := personalEntryLabel(e)
+			ver := personalEntryVersion(e)
+			src := personalEntrySourceShort(e)
+			fmt.Printf("  %s  %s  %s\n",
+				tui.Yellow(name),
+				tui.Green(ver),
+				tui.Blue(src),
+			)
+			if sum := catalog.TruncateSummary(e.Summary, 72); sum != "" {
+				fmt.Printf("  %s\n", sum)
+			}
+			if len(e.Categories) > 0 {
+				cats := strings.Join(e.Categories, " · ")
+				if len([]rune(cats)) > 56 {
+					cats = string([]rune(cats)[:55]) + "…"
+				}
+				fmt.Printf("  %s\n", tui.Blue(cats))
+			}
 		}
-		label := e.Executable
-		if label == "" {
-			label = e.Name
-		}
-		fmt.Printf("  %s  %s\n", tui.Yellow(label), src)
-		if e.Summary != "" {
-			fmt.Printf("      %s\n", e.Summary)
-		}
-		if len(e.Categories) > 0 {
-			fmt.Printf("      categories: %s\n", strings.Join(e.Categories, ", "))
-		}
-		if e.Homepage != "" {
-			fmt.Printf("      homepage: %s\n", e.Homepage)
-		}
-		if e.Maintainer != "" {
-			fmt.Printf("      maintainer: %s\n", e.Maintainer)
-		}
-		if e.Notes != "" {
-			fmt.Printf("      notes: %s\n", e.Notes)
-		}
+		fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+		fmt.Printf("%s  Refresh: %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman catalog personal refresh"))
+		return nil
 	}
-	fmt.Println()
+
+	// Compact table
+	nameW, verW, srcW := 4, 7, 6
+	for _, e := range apps {
+		nameW = maxInt(nameW, displayWidth(personalEntryLabel(e)))
+		verW = maxInt(verW, displayWidth(personalEntryVersion(e)))
+		srcW = maxInt(srcW, displayWidth(personalEntrySourceShort(e)))
+	}
+	if nameW > 22 {
+		nameW = 22
+	}
+	if verW > 16 {
+		verW = 16
+	}
+	if srcW > 28 {
+		srcW = 28
+	}
+
+	sep := strings.Repeat("─", nameW+verW+srcW+8)
+	fmt.Println(tui.Blue(sep))
+	fmt.Printf("  %s  %s  %s\n",
+		tui.Blue(padRight("NAME", nameW)),
+		tui.Blue(padRight("VERSION", verW)),
+		tui.Blue("SOURCE"),
+	)
+	fmt.Println(tui.Blue(sep))
+
+	for _, e := range apps {
+		name := truncateRunes(personalEntryLabel(e), nameW)
+		ver := truncateRunes(personalEntryVersion(e), verW)
+		src := truncateRunes(personalEntrySourceShort(e), srcW)
+		fmt.Printf("  %s  %s  %s\n",
+			tui.Yellow(padRight(name, nameW)),
+			tui.Green(padRight(ver, verW)),
+			src,
+		)
+	}
+
+	fmt.Println(tui.Blue(sep))
+	fmt.Printf("%s  Details: %s   ·   Refresh: %s\n\n",
+		tui.Blue("ℹ"),
+		tui.Yellow("appman catalog personal list -v"),
+		tui.Yellow("appman catalog personal refresh"),
+	)
+	return nil
+}
+
+func personalEntryLabel(e catalog.Entry) string {
+	if e.Executable != "" {
+		return e.Executable
+	}
+	if e.Name != "" {
+		return e.Name
+	}
+	return e.ID
+}
+
+func personalEntryVersion(e catalog.Entry) string {
+	if e.Version == "" {
+		return "—"
+	}
+	return e.Version
+}
+
+// personalEntrySourceShort: owner/repo without github: prefix for cleaner columns.
+func personalEntrySourceShort(e catalog.Entry) string {
+	if e.Source.Slug != "" {
+		return e.Source.Slug
+	}
+	if e.Source.URL != "" {
+		return "url"
+	}
+	if e.Source.Type != "" {
+		return e.Source.Type
+	}
+	return "—"
+}
+
+func padRight(s string, width int) string {
+	w := displayWidth(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
+func displayWidth(s string) int {
+	return len([]rune(s))
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 1 {
+		return string(r[:max])
+	}
+	return string(r[:max-1]) + "…"
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func catalogPersonalRefreshCli(c *cli.Context) error {
+	m, err := catalogManagerFromConfig()
+	if err != nil {
+		return err
+	}
+	if !githubutil.HasToken() {
+		fmt.Printf("%s  No GitHub token — unauthenticated limit is low (~60 req/h).\n", tui.Yellow("!"))
+		fmt.Printf("   export GITHUB_TOKEN=ghp_…   (or GH_TOKEN / APPMAN_GITHUB_TOKEN)\n\n")
+	} else {
+		fmt.Printf("%s  Using GitHub token from environment\n", tui.Green("✓"))
+	}
+
+	fmt.Printf("%s  Refreshing personal catalog from GitHub…\n", tui.Blue("◆"))
+	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+
+	updated, skipped, failed, _ := catalog.RefreshPersonalFromGitHub(stdctx.Background(), m.Paths, func(ev catalog.RefreshEvent) {
+		switch ev.Status {
+		case "updated":
+			fmt.Printf("  %s  %-18s  %s\n", tui.Green("✓"), tui.Yellow(ev.Name), tui.Green(ev.Version))
+			if ev.Summary != "" {
+				fmt.Printf("      %s\n", ev.Summary)
+			}
+		case "unchanged":
+			fmt.Printf("  %s  %-18s  %s  (no changes)\n", tui.Blue("·"), tui.Yellow(ev.Name), ev.Version)
+		case "skipped":
+			fmt.Printf("  %s  %-18s  skipped (%s)\n", tui.Blue("·"), tui.Yellow(ev.Name), ev.Error)
+		case "failed":
+			fmt.Printf("  %s  %-18s  %s\n", tui.Red("✗"), tui.Yellow(ev.Name), tui.Red(ev.Error))
+		}
+	})
+
+	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+	fmt.Printf("%s  Done: %s updated · %s unchanged/skipped · %s failed\n\n",
+		tui.Green("✓"),
+		tui.Green(fmt.Sprintf("%d", updated)),
+		tui.Blue(fmt.Sprintf("%d", skipped)),
+		tui.Red(fmt.Sprintf("%d", failed)),
+	)
 	return nil
 }
 

@@ -132,7 +132,7 @@ func TestFirstNonEmpty(t *testing.T) {
 	}
 }
 
-func TestSplitCSV(t *testing.T) {
+func TestSplitCSVTypes(t *testing.T) {
 	testCases := []struct {
 		name     string
 		input    string
@@ -162,7 +162,7 @@ func TestSplitCSV(t *testing.T) {
 	}
 }
 
-func TestSettingsAnyEnabled(t *testing.T) {
+func TestSettingsAnyEnabledTypes(t *testing.T) {
 	testCases := []struct {
 		name     string
 		settings Settings
@@ -407,7 +407,7 @@ func TestResolvePriorityOrder(t *testing.T) {
 	}
 }
 
-func TestNormalizeTopics(t *testing.T) {
+func TestNormalizeTopicsTypes(t *testing.T) {
 	testCases := []struct {
 		name     string
 		input    []string

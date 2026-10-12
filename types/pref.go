@@ -57,6 +57,8 @@ func (options InstallOptions) ToRemoveOptions() RemoveOptions {
 // RemoveOptions holds the options for removing an AppImage.
 type RemoveOptions struct {
 	Executable string
+	// Silent suppresses user-facing removal messages (e.g. during upgrade).
+	Silent bool
 
 	// optional for inplace updates
 	NewFilepath   string

@@ -50,7 +50,9 @@ func DownloadFileWithProgressBar(url, destination, name string) error {
 		return fmt.Errorf("open file: %w", err)
 	}
 
-	fmt.Printf("Downloading %s\n", name)
+	// Leading newline closes the caller's pending status line; "Downloading" + bar are ephemeral.
+	fmt.Printf("\n  Downloading %s\n", name)
+	NoteEphemeralLines(2) // Downloading line + progress bar line
 	logger.Debug("Setting up progressbar")
 
 	bar := NewProgressBar(

@@ -328,3 +328,7 @@ chmod +x ~/.local/share/appman/v2/app/app.AppImage
 - [urfave/cli v2 docs](https://cli.urfave.org/v2/)
 - [AppImage specification](https://docs.appimage.org/)
 - [zsync/AppImageUpdate](https://github.com/AppImage/AppImageUpdate)
+
+## UI style
+
+When changing CLI/TUI output, follow [ui-style.md](ui-style.md).

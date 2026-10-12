@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"appman/internal/githubutil"
 	"strings"
 
 	"appman/daemon"
@@ -36,6 +38,9 @@ type Store struct {
 	CustomIconTheme  bool   `json:"custom_icon_theme"`
 	Integrate        string `json:"integrate"`
 	AppImageSuffix   string `json:"appimage_suffix"`
+	// GitHubToken authenticates GitHub API (higher rate limits).
+	// Env GITHUB_TOKEN / GH_TOKEN / APPMAN_GITHUB_TOKEN override this when set.
+	GitHubToken string `json:"github_token,omitempty"`
 }
 
 const (
@@ -121,6 +126,9 @@ func (store *Store) mergeNonEmpty(src Store) {
 	}
 	// AppImageSuffix may be intentionally empty — always take from file when present
 	store.AppImageSuffix = src.AppImageSuffix
+	if src.GitHubToken != "" {
+		store.GitHubToken = src.GitHubToken
+	}
 }
 
 // Write writes the configuration as JSON to configPath.
@@ -162,6 +170,7 @@ func NewAppmanDefaultConfig() (*Store, error) {
 	if err := appmanDefaultConfig.PopulateDefaults(); err != nil {
 		return nil, err
 	}
+	githubutil.SetConfigToken(appmanDefaultConfig.GitHubToken)
 	return appmanDefaultConfig, nil
 }
 
@@ -195,6 +204,7 @@ func NewAppmanConfig(configPath string) (*Store, error) {
 	if custom.LocalStore != "" && custom.IconStore == "" {
 		defStore.IconStore = filepath.Join(defStore.LocalStore, "icons")
 	}
+	githubutil.SetConfigToken(defStore.GitHubToken)
 	return defStore, nil
 }
 

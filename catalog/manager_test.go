@@ -439,18 +439,18 @@ func TestNoCatalogsMessage(t *testing.T) {
 	if msg == "" {
 		t.Error("NoCatalogsMessage should not be empty")
 	}
-	if !contains(msg, "official") {
+	if !containsStr(msg, "official") {
 		t.Error("Message should mention official")
 	}
-	if !contains(msg, "personal") {
+	if !containsStr(msg, "personal") {
 		t.Error("Message should mention personal")
 	}
-	if !contains(msg, "add") {
+	if !containsStr(msg, "add") {
 		t.Error("Message should mention add")
 	}
 }
 
-func contains(s, substr string) bool {
+func containsStr(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || findSubstring(s, substr))
 }
 
