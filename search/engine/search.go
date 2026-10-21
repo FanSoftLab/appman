@@ -228,39 +228,45 @@ func computeSimilarity(index *SearchIndex, idx1, idx2 int) float64 {
 		return 0
 	}
 
-	// Category overlap (primary signal)
-	cats1 := make(map[string]struct{})
-	for _, c := range index.categories[idx1] {
-		cats1[strings.ToLower(c)] = struct{}{}
-	}
+	// Category overlap (primary signal) - sorted slice intersection avoids map allocations
+	rawCats1 := index.categories[idx1]
+	rawCats2 := index.categories[idx2]
 
-	cats2 := make(map[string]struct{})
-	for _, c := range index.categories[idx2] {
-		cats2[strings.ToLower(c)] = struct{}{}
+	cats1 := make([]string, len(rawCats1))
+	for i, c := range rawCats1 {
+		cats1[i] = strings.ToLower(c)
 	}
+	cats2 := make([]string, len(rawCats2))
+	for i, c := range rawCats2 {
+		cats2[i] = strings.ToLower(c)
+	}
+	sort.Strings(cats1)
+	sort.Strings(cats2)
 
 	intersection := 0
-	union := len(cats1)
-	for c := range cats2 {
-		if _, ok := cats1[c]; ok {
+	i, j := 0, 0
+	for i < len(cats1) && j < len(cats2) {
+		cmp := strings.Compare(cats1[i], cats2[j])
+		if cmp == 0 {
 			intersection++
+			i++
+			j++
+		} else if cmp < 0 {
+			i++
 		} else {
-			union++
+			j++
 		}
 	}
 
-	if union == 0 {
+	if len(cats1) == 0 && len(cats2) == 0 {
 		return 0
 	}
 
+	union := len(cats1) + len(cats2) - intersection
 	catSim := float64(intersection) / float64(union)
 
-	// Name similarity (secondary signal)
-	name1 := index.names[idx1]
-	name2 := index.names[idx2]
-	nameSim := stringSimilarity(name1, name2)
+	nameSim := stringSimilarity(index.names[idx1], index.names[idx2])
 
-	// Weighted combination: 70% category, 30% name
 	return 0.7*catSim + 0.3*nameSim
 }
 

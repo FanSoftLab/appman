@@ -21,12 +21,17 @@ import (
 	"appman/internal/helpers"
 	"appman/types"
 	"github.com/google/go-github/v31/github"
+	"golang.org/x/sync/singleflight"
 )
 
 
 // githubHTTPTimeout is the max time for a single GitHub API call.
 // Large repos (FreeCAD, etc.) can return huge release payloads — never hang forever.
 const githubHTTPTimeout = 20 * time.Second
+
+// sfGroup deduplicates concurrent identical GitHub API requests during bulk operations
+// (e.g., appman upgrade checking multiple apps simultaneously).
+var sfGroup singleflight.Group
 
 // newGitHubClient returns a go-github client with a bounded HTTP timeout
 // and optional authentication via GITHUB_TOKEN / GH_TOKEN / APPMAN_GITHUB_TOKEN.
@@ -252,7 +257,24 @@ func GitHubFetchLatestRelease(ctx context.Context, slug, preferredAssetName stri
 // GitHubFetchLatestReleaseOpts is the full-control variant used by the updater.
 // Uses GetLatestRelease (one small API call) first — avoids hanging on huge repos
 // like FreeCAD that have hundreds of tags/releases.
+// Uses singleflight to deduplicate concurrent identical requests.
 func GitHubFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (types.InstallResult, error) {
+	sfKey := fmt.Sprintf("gh:%s:%s:%t", opts.Slug, opts.Tag, opts.AllowPrerelease)
+	resCh := sfGroup.DoChan(sfKey, func() (interface{}, error) {
+		return ghFetchLatestReleaseOpts(ctx, opts)
+	})
+	select {
+	case res := <-resCh:
+		if res.Err != nil {
+			return types.InstallResult{}, res.Err
+		}
+		return res.Val.(types.InstallResult), nil
+	case <-ctx.Done():
+		return types.InstallResult{}, ctx.Err()
+	}
+}
+
+func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (types.InstallResult, error) {
 	owner, repo, err := parseGitHubSlug(opts.Slug)
 	if err != nil {
 		return types.InstallResult{}, err

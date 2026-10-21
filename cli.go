@@ -865,6 +865,13 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 		fmt.Println()
 	}
 
+	// Hoist List() out of loop — build O(1) lookup map once
+	installed, _ := appimage.List(*appmanConfig)
+	installedMap := make(map[string]bool, len(installed))
+	for _, a := range installed {
+		installedMap[strings.ToLower(a.Executable)] = true
+	}
+
 	var ok, skip, fail int
 	for i, entry := range manifest.Apps {
 		name := strings.TrimSpace(entry.Executable)
@@ -882,14 +889,7 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 		fmt.Println()
 
 		// Skip if already installed with same executable
-		installed, _ := appimage.List(*appmanConfig)
-		already := false
-		for _, a := range installed {
-			if strings.EqualFold(a.Executable, name) {
-				already = true
-				break
-			}
-		}
+		already := installedMap[strings.ToLower(name)]
 		if already && !context.Bool("reinstall") {
 			fmt.Printf("   %s  already installed — skip\n\n", tui.Green("✓"))
 			skip++

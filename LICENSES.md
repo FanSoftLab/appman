@@ -30,6 +30,7 @@ License texts of dependencies are available in their upstream repositories. Alwa
 | **goleak** | [go.uber.org/goleak](https://github.com/uber-go/goleak) | MIT | Goroutine leak detection for test suites (test-only). |
 | **x/term** | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | BSD-3-Clause | Terminal size, raw mode, and TTY helpers for interactive search UI. |
 | **x/text** | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | BSD-3-Clause | Unicode / text utilities (e.g. case folding, UTF-8 handling in search). |
+| **x/sync** | [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | BSD-3-Clause | singleflight for deduplicating concurrent GitHub API requests. |
 | **ini.v1** | [gopkg.in/ini.v1](https://github.com/go-ini/ini) | Apache-2.0 | INI parsing still used for **desktop entry** (`.desktop`) files, not main config. |
 
 > **Note:** Main appman configuration is **JSON** (`~/.config/appman/config.json`). The `ini` package remains for FreeDesktop `.desktop` files.

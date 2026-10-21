@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"appman/internal/githubutil"
 	"strings"
@@ -174,8 +175,22 @@ func NewAppmanDefaultConfig() (*Store, error) {
 	return appmanDefaultConfig, nil
 }
 
+var (
+	configCache     *Store
+	configCacheErr  error
+	configCacheOnce sync.Once
+)
+
 // NewAppmanConfig loads JSON config from configPath, or returns defaults if missing.
+// Results are cached per process for performance (first call wins).
 func NewAppmanConfig(configPath string) (*Store, error) {
+	configCacheOnce.Do(func() {
+		configCache, configCacheErr = loadAppmanConfig(configPath)
+	})
+	return configCache, configCacheErr
+}
+
+func loadAppmanConfig(configPath string) (*Store, error) {
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		logger.Debug("No configuration found. Fall back to defaults")
 		return NewAppmanDefaultConfig()
@@ -197,7 +212,6 @@ func NewAppmanConfig(configPath string) (*Store, error) {
 		return nil, err
 	}
 	defStore.mergeNonEmpty(custom)
-	// Re-derive index/icon under LocalStore if only LocalStore was set
 	if custom.LocalStore != "" && custom.IndexStore == "" {
 		defStore.IndexStore = filepath.Join(defStore.LocalStore, "index")
 	}

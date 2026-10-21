@@ -1503,41 +1503,62 @@ func handleNoUpdateInfo(options types.Options, app *AppImage) (*AppImage, error)
 }
 
 func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.Store, app *AppImage) (*AppImage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	logger.Debugf("Creating new updater instance from %s", app.Filepath)
 
 	type zsyncOut struct {
 		path string
 		err  error
 	}
+	done := make(chan struct{})
 	ch := make(chan zsyncOut, 1)
 	go func() {
+		select {
+		case <-done:
+			return
+		default:
+		}
 		updater, err := au.NewUpdaterFor(app.Filepath)
 		if err != nil {
-			ch <- zsyncOut{err: err}
+			select {
+			case ch <- zsyncOut{err: err}:
+			case <-done:
+			}
 			return
 		}
 		logger.Debugf("Checking for updates")
 		hasUpdates, err := updater.Lookup()
 		if err != nil {
-			ch <- zsyncOut{err: err}
+			select {
+			case ch <- zsyncOut{err: err}:
+			case <-done:
+			}
 			return
 		}
 		if !hasUpdates {
-			ch <- zsyncOut{err: exceptions.ErrUpToDate}
+			select {
+			case ch <- zsyncOut{err: exceptions.ErrUpToDate}:
+			case <-done:
+			}
 			return
 		}
 		logger.Debugf("Downloading updates for %s", app.Executable)
 		newFileName, err := updater.Download()
 		if err != nil {
-			ch <- zsyncOut{err: fmt.Errorf("download update: %w", err)}
+			select {
+			case ch <- zsyncOut{err: fmt.Errorf("download update: %w", err)}:
+			case <-done:
+			}
 			return
 		}
-		ch <- zsyncOut{path: newFileName}
+		select {
+		case ch <- zsyncOut{path: newFileName}:
+		case <-done:
+		}
 	}()
 
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	timeout := 90 * time.Second
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -1545,8 +1566,10 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	var newFileName string
 	select {
 	case <-ctx.Done():
+		close(done)
 		return app, fmt.Errorf("AppImageUpdate cancelled — try: appman update %s --no-au", app.Executable)
 	case <-timer.C:
+		close(done)
 		return app, fmt.Errorf("AppImageUpdate timed out after %s — try: appman update %s --no-au", timeout, app.Executable)
 	case out := <-ch:
 		if out.err != nil {

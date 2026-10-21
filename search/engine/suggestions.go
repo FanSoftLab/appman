@@ -272,6 +272,10 @@ func (s *SuggestionEngine) SearchSuggestions(query string, maxDist int) []Sugges
 
 	// Check names with fuzzy matching
 	for _, name := range s.index.names {
+		// Length-based quick filter: Levenshtein distance >= |len(a) - len(b)|
+		if len(name) < len(q)-maxDist || len(name) > len(q)+maxDist {
+			continue
+		}
 		dist := LevenshteinDistance(name, q)
 		if dist <= maxDist && dist > 0 {
 			if _, ok := seen[name]; !ok {
@@ -288,6 +292,9 @@ func (s *SuggestionEngine) SearchSuggestions(query string, maxDist int) []Sugges
 
 	// Check IDs
 	for _, id := range s.index.ids {
+		if len(id) < len(q)-maxDist || len(id) > len(q)+maxDist {
+			continue
+		}
 		dist := LevenshteinDistance(id, q)
 		if dist <= maxDist && dist > 0 {
 			if _, ok := seen[id]; !ok {
@@ -304,6 +311,9 @@ func (s *SuggestionEngine) SearchSuggestions(query string, maxDist int) []Sugges
 
 	// Check categories
 	for cat := range s.index.categoryBitsets {
+		if len(cat) < len(q)-maxDist || len(cat) > len(q)+maxDist {
+			continue
+		}
 		dist := LevenshteinDistance(cat, q)
 		if dist <= maxDist && dist > 0 {
 			if _, ok := seen[cat]; !ok {
