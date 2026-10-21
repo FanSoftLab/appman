@@ -1073,7 +1073,8 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 	prevSource := app.Source
 	prevHistory := app.UpdateHistory
 	prevInstalledAt := app.InstalledAt
-	prevIntegrated := app.Integrated || app.DesktopFile != ""
+	desktopFileExists := app.DesktopFile != "" && helpers.CheckIfFileExists(app.DesktopFile)
+	prevIntegrated := app.Integrated && desktopFileExists
 
 	// Re-apply previous integration choice (apt-like: no re-prompt on upgrade)
 	if prevIntegrated {
@@ -1571,7 +1572,8 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 		app.Size = formatBytes(fileInfo.Size())
 	}
 
-	wasIntegrated := app.Integrated || app.DesktopFile != ""
+	desktopFileExists := app.DesktopFile != "" && helpers.CheckIfFileExists(app.DesktopFile)
+	wasIntegrated := app.Integrated && desktopFileExists
 	_ = os.Remove(app.IconPath)
 	_ = os.Remove(app.DesktopFile)
 	app.ExtractThumbnail(config.IconStore)
