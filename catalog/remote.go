@@ -70,7 +70,12 @@ func FetchDocument(origin string) (Document, error) {
 		// local path
 		data, err = os.ReadFile(origin)
 	} else {
-		client := &http.Client{Timeout: 30 * time.Second}
+		client := &http.Client{
+			Timeout: 30 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConnsPerHost: 100,
+			},
+		}
 		resp, e := client.Get(origin)
 		if e != nil {
 			return Document{}, e

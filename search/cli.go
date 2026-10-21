@@ -202,7 +202,12 @@ func fetchCatalog(mirror string) ([]types.AppmanIndex, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch catalog index: %w", err)
 	}
@@ -239,7 +244,12 @@ func fetchReleaseHint(mirror, appName string) *releaseHint {
 		strings.ReplaceAll(appName, " ", "_"),
 		strings.ToLower(appName),
 	}
-	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	client := &http.Client{
+		Timeout: 2500 * time.Millisecond,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}
 	for _, name := range candidates {
 		u := fmt.Sprintf("%s/%s/core.json", base, url.PathEscape(name))
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
@@ -339,7 +349,12 @@ func fetchGitHubReleaseHint(app types.AppmanIndex) *releaseHint {
 		return nil
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			_ = resp.Body.Close()

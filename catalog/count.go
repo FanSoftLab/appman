@@ -18,7 +18,12 @@ func CountOfficialApps(mirrorRoot string) int {
 		return -1
 	}
 	url := mirrorRoot + "/index.min.json"
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := &http.Client{
+		Timeout: 20 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}
 	resp, err := client.Get(url)
 	if err != nil {
 		return -1

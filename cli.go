@@ -430,7 +430,12 @@ func fetchLatestVersion(ctx stdctx.Context, url string) (string, error) {
 		return "", fmt.Errorf("create request: %w", err)
 	}
 
-	r, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	r, err := (&http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("execute request: %w", err)
 	}

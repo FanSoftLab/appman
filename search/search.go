@@ -97,7 +97,8 @@ func (e *Engine) Search(opts engine.SearchOptions) (engine.SearchResult, error) 
 }
 
 // SearchStreaming performs a streaming search.
-func (e *Engine) SearchStreaming(opts engine.SearchOptions) <-chan engine.ScoredEntry {
+// The caller should call the Cancel function to terminate the search early.
+func (e *Engine) SearchStreaming(opts engine.SearchOptions) engine.StreamingResult {
 	return e.engine.SearchStreaming(opts)
 }
 
@@ -138,7 +139,12 @@ func FetchCatalog(mirror string) ([]types.AppmanIndex, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch catalog index: %w", err)
 	}

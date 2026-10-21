@@ -76,7 +76,12 @@ func fetchReleaseData(ctx context.Context, targetURL string) ([]byte, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
 	}

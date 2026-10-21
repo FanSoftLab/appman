@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"context"
 	"time"
 
 	"appman/types"
@@ -85,6 +86,14 @@ type SearchOptions struct {
 	MinScore float64
 	// Diversify enables result diversification using MMR.
 	Diversify bool
+	// Context for cancellation (nil uses context.Background).
+	Context context.Context
+}
+
+// StreamingResult holds the channel and cancellation function for streaming searches.
+type StreamingResult struct {
+	Results <-chan ScoredEntry
+	Cancel  context.CancelFunc
 }
 
 // ScoredEntry represents a search result with its score.

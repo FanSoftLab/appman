@@ -30,7 +30,11 @@ func DownloadFileWithProgressBar(url, destination, name string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil {
 		return fmt.Errorf("execute request: %w", err)
 	}

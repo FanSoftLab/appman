@@ -85,9 +85,14 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	c := &http.Client{Timeout: timeout}
+	c := &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}
 	if tok := Token(); tok != "" {
-		c.Transport = &bearerTransport{Token: tok, Base: http.DefaultTransport}
+		c.Transport = &bearerTransport{Token: tok, Base: c.Transport}
 	}
 	return c
 }

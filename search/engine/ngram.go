@@ -171,13 +171,7 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 	}
 	
 	// Sort by frequency (rarest first) for efficient intersection
-	for i := 0; i < len(freqs)-1; i++ {
-		for j := i + 1; j < len(freqs); j++ {
-			if freqs[i].count > freqs[j].count {
-				freqs[i], freqs[j] = freqs[j], freqs[i]
-			}
-		}
-	}
+	sort.Slice(freqs, func(i, j int) bool { return freqs[i].count < freqs[j].count })
 	
 	// Start with the rarest trigram's postings
 	candidates := make([]uint32, freqs[0].count)

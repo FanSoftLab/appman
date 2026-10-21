@@ -28,7 +28,11 @@ func CheckIfOnline() bool {
 		return false
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 		return true

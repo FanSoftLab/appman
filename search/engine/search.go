@@ -278,9 +278,17 @@ func stringSimilarity(a, b string) float64 {
 	trigramsB := getTrigrams(b)
 
 	intersection := 0
-	for t := range trigramsA {
-		if trigramsB[t] {
+	i, j := 0, 0
+	for i < len(trigramsA) && j < len(trigramsB) {
+		cmp := strings.Compare(trigramsA[i], trigramsB[j])
+		if cmp == 0 {
 			intersection++
+			i++
+			j++
+		} else if cmp < 0 {
+			i++
+		} else {
+			j++
 		}
 	}
 
@@ -292,13 +300,18 @@ func stringSimilarity(a, b string) float64 {
 	return float64(intersection) / float64(union)
 }
 
-func getTrigrams(s string) map[string]bool {
-	result := make(map[string]bool)
+func getTrigrams(s string) []string {
 	runes := []rune(s)
-	for i := 0; i <= len(runes)-3; i++ {
-		result[string(runes[i:i+3])] = true
+	n := len(runes)
+	if n < 3 {
+		return nil
 	}
-	return result
+	trigrams := make([]string, 0, n-2)
+	for i := 0; i <= n-3; i++ {
+		trigrams = append(trigrams, string(runes[i:i+3]))
+	}
+	sort.Strings(trigrams)
+	return trigrams
 }
 
 // RecordClick records a user click on a search result for analytics.
@@ -322,11 +335,18 @@ func (e *SearchEngine) GetAnalytics() *SearchAnalytics {
 
 // SearchStreaming performs a search and streams results via a channel.
 // Useful for interactive UIs that want to show results incrementally.
-func (e *SearchEngine) SearchStreaming(opts SearchOptions) <-chan ScoredEntry {
+// The caller should call the Cancel function to terminate the search early.
+func (e *SearchEngine) SearchStreaming(opts SearchOptions) StreamingResult {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	ch := make(chan ScoredEntry, 32)
 
 	go func() {
 		defer close(ch)
+		defer cancel()
 
 		// Expand query with synonyms/aliases for better recall
 		expandedQueries := []string{opts.Query}
@@ -403,13 +423,13 @@ func (e *SearchEngine) SearchStreaming(opts SearchOptions) <-chan ScoredEntry {
 				Score:   r.Score,
 				Matches: matches,
 			}:
-			case <-context.Background().Done():
+			case <-ctx.Done():
 				return
 			}
 		}
 	}()
 
-	return ch
+	return StreamingResult{Results: ch, Cancel: cancel}
 }
 
 // BuildIndex builds the search index from AppmanIndex entries.

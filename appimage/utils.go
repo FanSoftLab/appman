@@ -1969,7 +1969,12 @@ func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store)
 	if err != nil {
 		return ""
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConnsPerHost: 100,
+		},
+	}).Do(req)
 	if err != nil {
 		return ""
 	}
