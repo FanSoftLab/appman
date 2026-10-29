@@ -33,7 +33,7 @@ func installAppImageCliContextWrapper(context *cli.Context) error {
 
 	// do not continue if we couldn't find the appname
 	if appName == "" && !context.Bool("github") {
-		fmt.Printf("%s  App name is required.\n   Example: appman install firefox\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot install: app name is required.\n   Example: appman install firefox\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -65,7 +65,7 @@ func updateAppImageCliContextWrapper(context *cli.Context) error {
 
 	// update always targets a single app; use "upgrade" for all apps
 	if appName == "" {
-		fmt.Printf("%s  App name is required.\n   Update one app:  %s\n   Update all apps: %s\n",
+		fmt.Printf("%s  Cannot update: app name is required.\n   Update one app:  %s\n   Update all apps: %s\n",
 			tui.Red("✗"),
 			tui.Yellow("appman update <appname>"),
 			tui.Yellow("appman upgrade"))
@@ -95,7 +95,7 @@ func updateAppImageCliContextWrapper(context *cli.Context) error {
 func removeAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
 	if appName == "" {
-		fmt.Printf("%s  App name is required.\n   Example: appman remove firefox\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot remove: app name is required.\n   Example: appman remove firefox\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -494,7 +494,7 @@ func performSelfUpdate(_ stdctx.Context, ex, _ string) error {
 func infoAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
 	if appName == "" {
-		fmt.Printf("%s  App name is required.\n   Example: appman info firefox\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot show info: app name is required.\n   Example: appman info firefox\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -522,7 +522,7 @@ func infoAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if app == nil {
-		fmt.Printf("%s  %s is not installed.\n   Install with: %s\n",
+		fmt.Printf("%s  Cannot show info: %s is not installed.\n   Install with: %s\n",
 			tui.Red("✗"), tui.Yellow(appName), tui.Yellow("appman install "+appName))
 		return nil
 	}
@@ -628,7 +628,7 @@ func historyAppImageCliContextWrapper(context *cli.Context) error {
 				}
 			}
 			if !found {
-				fmt.Printf("%s  %s is not installed.\n   Install with: %s\n",
+				fmt.Printf("%s  Cannot show history: %s is not installed.\n   Install with: %s\n",
 					tui.Red("✗"), tui.Yellow(appName), tui.Yellow("appman install "+appName))
 				return nil
 			}
@@ -702,7 +702,7 @@ func repairAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if opts.FromGithub && opts.From == "" {
-		fmt.Printf("%s  --github requires --from owner/repo\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot repair: --github requires --from owner/repo\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -813,7 +813,7 @@ func exportAppImageCliContextWrapper(context *cli.Context) error {
 func importAppImageCliContextWrapper(context *cli.Context) error {
 	path := context.Args().First()
 	if path == "" {
-		fmt.Printf("\n%s  File path is required.\n   Example:  %s\n\n",
+		fmt.Printf("\n%s  Cannot import: file path is required.\n   Example:  %s\n\n",
 			tui.Red("✗"), tui.Yellow("appman import apps.json"))
 		return nil
 	}
@@ -1063,7 +1063,7 @@ func catalogListCli(c *cli.Context) error {
 func catalogEnableCli(c *cli.Context) error {
 	target := c.Args().First()
 	if target == "" {
-		fmt.Printf("%s  Specify: official | personal | <remote-id>\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot enable: specify official | personal | <remote-id>\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1080,7 +1080,7 @@ func catalogEnableCli(c *cli.Context) error {
 func catalogDisableCli(c *cli.Context) error {
 	target := c.Args().First()
 	if target == "" {
-		fmt.Printf("%s  Specify: official | personal | <remote-id>\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot disable: specify official | personal | <remote-id>\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1097,7 +1097,7 @@ func catalogDisableCli(c *cli.Context) error {
 func catalogAddCli(c *cli.Context) error {
 	origin := c.Args().First()
 	if origin == "" {
-		fmt.Printf("%s  URL or path required.\n   Example: appman catalog add https://github.com/user/repo\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot add catalog: URL or path required.\n   Example: appman catalog add https://github.com/user/repo\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1115,7 +1115,7 @@ func catalogAddCli(c *cli.Context) error {
 func catalogRemoveRemoteCli(c *cli.Context) error {
 	id := c.Args().First()
 	if id == "" {
-		fmt.Printf("%s  Remote catalog id required.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot remove catalog: remote catalog id required.\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1164,7 +1164,7 @@ func catalogUpdateCli(c *cli.Context) error {
 func catalogImportCli(c *cli.Context) error {
 	origin := c.Args().First()
 	if origin == "" {
-		fmt.Printf("%s  URL or path required.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot import catalog: URL or path required.\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1413,7 +1413,7 @@ func catalogPersonalAddCli(c *cli.Context) error {
 	var entry catalog.Entry
 	if slug != "" {
 		if strings.Count(slug, "/") != 1 {
-			fmt.Printf("%s  --slug must be owner/repo\n", tui.Red("✗"))
+			fmt.Printf("%s  Cannot add: --slug must be owner/repo\n", tui.Red("✗"))
 			return nil
 		}
 		if execName == "" {
@@ -1432,11 +1432,11 @@ func catalogPersonalAddCli(c *cli.Context) error {
 	} else if name != "" {
 		entry, err = entryFromInstalled(name)
 		if err != nil {
-			fmt.Printf("%s  %s\n   Tip: appman catalog personal add --slug owner/repo [-e name]\n", tui.Red("✗"), err.Error())
+			fmt.Printf("%s  Cannot add: %s\n   Tip: appman catalog personal add --slug owner/repo [-e name]\n", tui.Red("✗"), err.Error())
 			return nil
 		}
 	} else {
-		fmt.Printf("%s  Specify installed app name or --slug owner/repo\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot add: specify installed app name or --slug owner/repo\n", tui.Red("✗"))
 		return nil
 	}
 
@@ -1452,7 +1452,7 @@ func catalogPersonalAddCli(c *cli.Context) error {
 func catalogPersonalRemoveCli(c *cli.Context) error {
 	name := c.Args().First()
 	if name == "" {
-		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot remove: app name required.\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1561,12 +1561,12 @@ func entryFromInstalled(name string) (catalog.Entry, error) {
 func catalogEditRemoteCli(c *cli.Context) error {
 	id := c.Args().First()
 	if id == "" {
-		fmt.Printf("%s  Remote id required.\n   Example: appman catalog edit mycat --origin https://...\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot edit: remote id required.\n   Example: appman catalog edit mycat --origin https://...\n", tui.Red("✗"))
 		return nil
 	}
 	name, origin := c.String("name"), c.String("origin")
 	if name == "" && origin == "" {
-		fmt.Printf("%s  Specify --name and/or --origin.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot edit: specify --name and/or --origin.\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1584,7 +1584,7 @@ func catalogMoveCli(c *cli.Context) error {
 	id := c.Args().First()
 	dir := strings.ToLower(c.Args().Get(1))
 	if id == "" || (dir != "up" && dir != "down") {
-		fmt.Printf("%s  Usage: appman catalog move <remote-id> up|down\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot move: usage: appman catalog move <remote-id> up|down\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1606,12 +1606,12 @@ func catalogPriorityCli(c *cli.Context) error {
 	id := c.Args().First()
 	posStr := c.Args().Get(1)
 	if id == "" || posStr == "" {
-		fmt.Printf("%s  Usage: appman catalog priority <remote-id> <n>\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot set priority: usage: appman catalog priority <remote-id> <n>\n", tui.Red("✗"))
 		return nil
 	}
 	var pos int
 	if _, err := fmt.Sscanf(posStr, "%d", &pos); err != nil || pos < 1 {
-		fmt.Printf("%s  Position must be a positive integer.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot set priority: position must be a positive integer.\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()
@@ -1628,7 +1628,7 @@ func catalogPriorityCli(c *cli.Context) error {
 func catalogPersonalEditCli(c *cli.Context) error {
 	name := c.Args().First()
 	if name == "" {
-		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot edit: app name required.\n", tui.Red("✗"))
 		return nil
 	}
 	patch := entryPatchFromCLI(c)
@@ -1738,7 +1738,7 @@ func catalogAppsAddCli(c *cli.Context) error {
 func catalogAppsRemoveCli(c *cli.Context) error {
 	name := c.Args().First()
 	if name == "" {
-		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot remove: app name required.\n", tui.Red("✗"))
 		return nil
 	}
 	id := c.Args().Get(1)
@@ -1763,7 +1763,7 @@ func catalogAppsRemoveCli(c *cli.Context) error {
 func catalogAppsEditCli(c *cli.Context) error {
 	name := c.Args().First()
 	if name == "" {
-		fmt.Printf("%s  App name required.\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot edit: app name required.\n", tui.Red("✗"))
 		return nil
 	}
 	id := c.Args().Get(1)
@@ -1772,7 +1772,7 @@ func catalogAppsEditCli(c *cli.Context) error {
 	}
 	patch := entryPatchFromCLI(c)
 	if !patch.HasAny() {
-		fmt.Printf("%s  Specify at least one field to change (--summary, --categories, --slug, …)\n", tui.Red("✗"))
+		fmt.Printf("%s  Cannot edit: specify at least one field to change (--summary, --categories, --slug, …)\n", tui.Red("✗"))
 		return nil
 	}
 	m, err := catalogManagerFromConfig()

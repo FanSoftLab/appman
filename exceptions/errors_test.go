@@ -3,6 +3,7 @@ package exceptions
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -81,7 +82,7 @@ func TestErrorsIsMatching(t *testing.T) {
 }
 
 func wrapError(err error) error {
-	return errors.New("wrapped: " + err.Error())
+	return fmt.Errorf("wrapped: %w", err)
 }
 
 func TestErrorMessages(t *testing.T) {
@@ -89,12 +90,12 @@ func TestErrorMessages(t *testing.T) {
 		err      error
 		contains string
 	}{
-		{ErrSilenceRequested, "silence"},
+		{ErrSilenceRequested, "silent"},
 		{ErrNoReleaseFound, "releases"},
 		{ErrInterrupt, "interrupt"},
 		{ErrGitHubFromFlagMissing, "github"},
 		{ErrUpToDate, "up to date"},
-		{ErrUserAborted, "aborted"},
+		{ErrUserAborted, "cancelled"},
 		{ErrAlreadyInstalled, "already installed"},
 	}
 

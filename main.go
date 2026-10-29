@@ -37,7 +37,7 @@ func main() {
 func buildApp() *cli.App {
 	app := &cli.App{
 		Name:  "appman",
-		Usage: "Delightful package manager for AppImages",
+		Usage: "Package manager for AppImages on Linux",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "version",
@@ -185,58 +185,53 @@ func buildVersionCommand() *cli.Command {
 func buildInstallCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "install",
-		Usage:   "Install an AppImage from the catalog, GitHub, or a URL",
+		Usage:   "Install an AppImage from catalog, GitHub, URL, or local file",
 		Aliases: []string{"i"},
 		Action:  installAppImageCliContextWrapper,
 		ArgsUsage: "[app-name]",
 		Description: `Install an AppImage onto your system.
 
-The installer downloads the file, extracts an icon, optionally creates a
-.desktop entry, and places a symlink in ~/.local/bin so you can run the app
-by name.
+Appman downloads the AppImage, extracts an icon, creates a desktop entry,
+and places a symlink in ~/.local/bin.
 
 SOURCES
    Catalog (default)
-      Look up the app by name in the AppImage catalog.
-         appman install <appname>
+      Install by name from the AppImage catalog.
+         appman install firefox
 
    GitHub Releases
-      Fetch AppImage assets from a GitHub repository.
-         appman install --github --from <owner>/<repo> <appname>
+      Install from a GitHub repository that publishes .AppImage assets.
+         appman install --github --from owner/repo [appname]
 
-      <owner>/<repo>  — repository that publishes .AppImage assets
-      <appname>         — local binary name (optional; defaults to the repo name)
+      owner/repo  — repository with .AppImage assets
+      appname     — local binary name (optional; defaults to repo name)
 
       Examples:
-         appman install --github --from <owner>/<repo> <appname>
-         appman install --github --from <owner>/<repo> <appname> --select-first --silent
-         appman install --github --from <owner>/<repo> --executable <appname>
+         appman install --github --from usebruno/bruno bruno
+         appman install --github --from usebruno/bruno --select-first --silent
 
    Direct URL, local path, or file:// URI
-         appman install --from <url>
-         appman install --from <url> --executable <appname>
-         appman install --from <path-to.AppImage>
-         appman install --from <path-to.AppImage> --executable <appname>
-         appman install --from file:///path/to/App.AppImage --executable <appname>
+      appman install --from https://example.com/App.AppImage
+      appman install --from ./App.AppImage --executable myapp
+      appman install --from file:///path/to/App.AppImage
 
-      • http(s) URL — download AppImage
-      • local path — relative or absolute (converted to file:// automatically)
-      • file:///… — explicit URI form
-      • without --executable / <appname>, the name is derived from the file basename
+      Without --executable, name derives from file basename.
 
-OPTIONS (common)
-   --github              Use --from as GitHub owner/repo
+OPTIONS
+   --github              Treat --from as GitHub owner/repo
    --from VALUE          GitHub slug, https URL, local path, or file:// URI
    --executable NAME     Binary name in ~/.local/bin (default: app name)
-   --select-first        Auto-pick latest release / first matching asset
-   --silent, -q          No interactive questions (scripts/CI)
-   --no-filter           Offer AppImages for all architectures
-   --update, -u          Allow reinstall if the app is already installed
+   --select-first        Auto-pick latest release and matching asset
+   --silent, -q          Non-interactive mode (no prompts)
+   --no-filter           Show AppImages for all architectures
+   --update, -u          Reinstall if already installed
+   --version             Specific version to install
+   --no-integrate        Skip desktop integration
 
 WHAT GETS CREATED
-   • AppImage file under localstore (see: appman config)
-   • Symlink: ~/.local/bin/<executable>
-   • Icon + .desktop entry (if integrate=yes, or you answer yes when asked)`,
+   - AppImage file in localstore (see: appman config)
+   - Symlink: ~/.local/bin/<executable>
+   - Icon and .desktop entry (if integrate=yes or you answer yes)`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Binary name in ~/.local/bin (default: app name)"},
 			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo (with --github), https URL, local path, or file:// URI"},
@@ -245,6 +240,8 @@ WHAT GETS CREATED
 			&cli.BoolFlag{Name: "update", Aliases: []string{"u"}, Usage: "Allow reinstall if already installed"},
 			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Non-interactive mode (no prompts)"},
 			&cli.BoolFlag{Name: "no-filter", Usage: "Show AppImages for all architectures, not only the current CPU"},
+			&cli.StringFlag{Name: "version", Usage: "Specific version to install"},
+			&cli.BoolFlag{Name: "no-integrate", Usage: "Skip desktop integration"},
 		},
 	}
 }
@@ -258,20 +255,19 @@ func buildUpdateCommand() *cli.Command {
 		ArgsUsage: "<app-name>",
 		Description: `Update one installed AppImage.
 
-The app name is required. To update every installed app, use:
-   appman upgrade
+To update every installed app, use: appman upgrade
 
 Update strategy:
-   1. AppImageUpdate / zsync when the file embeds .upd_info (skip with --no-au)
-   2. Source channel from the install profile (GitHub / catalog)
+   1. AppImageUpdate (zsync) when .upd_info exists (skip with --no-au)
+   2. Source channel from install profile (GitHub / catalog)
    3. Version compare uses semver when possible, otherwise release dates
 
 EXAMPLES:
-   appman update <appname>
-   appman update <appname> --silent
-   appman update <appname> --force
-   appman update <appname> --pre
-   appman update <appname> --no-au`,
+   appman update firefox
+   appman update firefox --silent
+   appman update firefox --force
+   appman update firefox --pre
+   appman update firefox --no-au`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Executable name used as the unique identifier"},
 			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release/asset when multiple exist"},
@@ -369,9 +365,9 @@ Removes the AppImage binary, icon, .desktop entry, index metadata,
 and the symlink in ~/.local/bin.
 
 EXAMPLES:
-   appman remove <appname>
-   appman remove <appname> --yes
-   appman remove <appname> --silent`,
+   appman remove firefox
+   appman remove firefox --yes
+   appman remove firefox --silent`,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Skip confirmation prompts"},
 			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Non-interactive mode with less output"},
@@ -401,13 +397,13 @@ EXAMPLES:
 func buildExportCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "export",
-		Usage:     "Export the list of installed AppImages to a JSON file",
+		Usage:     "Export installed AppImages to a JSON manifest",
 		Action:    exportAppImageCliContextWrapper,
 		ArgsUsage: "[file]",
 		Description: `Export all installed AppImages to a portable JSON manifest.
 
 The file records each app name, version, and source (catalog / GitHub / URL)
-so it can be re-imported on another machine with "appman import".
+so it can be re-imported with "appman import".
 
 OUTPUT
    appman export                 Write JSON to stdout
@@ -427,15 +423,14 @@ EXAMPLES:
 func buildImportCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "import",
-		Usage:     "Install AppImages from an export JSON file",
+		Usage:     "Install AppImages from an export manifest",
 		Action:    importAppImageCliContextWrapper,
 		ArgsUsage: "<file>",
 		Description: `Install apps listed in a JSON file produced by "appman export".
 
 VERSION MODE
-   default          Prefer versions recorded in the export file when possible
+   default          Prefer versions recorded in the export file
    --latest, -l     Always install the newest available release
-                    (even if the export lists an older version)
 
 BEHAVIOUR
    Already installed apps are skipped unless --reinstall is set.
@@ -467,8 +462,7 @@ Shows version, size, install/update dates, file paths, source
 (catalog / GitHub / URL), and update history when available.
 
 EXAMPLES:
-   appman info <appname>
-   appman info <appname>`,
+   appman info firefox`,
 	}
 }
 
@@ -487,8 +481,8 @@ History is stored in each app's index file and is deleted when the app is remove
 
 EXAMPLES:
    appman history
-   appman history <appname>
-   appman hist <appname>`,
+   appman history firefox
+   appman hist firefox`,
 	}
 }
 
@@ -500,9 +494,9 @@ func buildRepairCommand() *cli.Command {
 		Description: `Repair source metadata for installed AppImages.
 
 Fixes common problems that break automatic updates:
-  • Direct-URL installs that are actually GitHub release assets
-  • Missing asset name / architecture pattern
-  • Empty or wrong source type (catalog vs GitHub)
+   - Direct-URL installs that are actually GitHub release assets
+   - Missing asset name / architecture pattern
+   - Empty or wrong source type (catalog vs GitHub)
 
 Without arguments, repairs every installed app.
 With an app name, repairs only that app.
@@ -510,8 +504,8 @@ With --github --from owner/repo, forces the GitHub source for that app.
 
 EXAMPLES:
    appman repair
-   appman repair <appname>
-   appman repair <appname> --github --from <owner>/<repo>`,
+   appman repair firefox
+   appman repair firefox --github --from usebruno/bruno`,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "github", Usage: "Set source to GitHub (requires --from owner/repo)"},
 			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo slug or catalog name to store as source"},
@@ -528,7 +522,7 @@ func buildConfigCommand() *cli.Command {
 		Description: `View and edit appman settings stored in ~/.config/appman/config.json.
 
 CONFIGURATION KEYS:
-   mirror             Catalog mirror URL template (must contain %s for the app name)
+   mirror             Catalog mirror URL template (must contain %s for app name)
    mirrorroot         Base URL of the AppImage catalog
    localstore         Directory where AppImage files are stored
    iconstore          Directory for extracted icons
@@ -536,7 +530,7 @@ CONFIGURATION KEYS:
    applicationstore   Directory for .desktop entries
    customicontheme    Use a custom icon theme (true / false)
    integrate          Desktop integration: yes | no | ask
-   appimagesuffix     Suffix shown next to the app name in menus
+   appimagesuffix     Suffix shown next to app name in menus
 
 INTEGRATE VALUES:
    yes   Always create desktop entries and symlinks
@@ -751,7 +745,7 @@ Examples:
 func buildDaemonCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "daemon",
-		Usage:   "Run or install a background update checker",
+		Usage:   "Run or install background update checker",
 		Action:  daemonCliContextWrapper,
 		Aliases: []string{"d"},
 		Description: `Periodically check installed AppImages for updates.

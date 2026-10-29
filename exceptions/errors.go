@@ -7,6 +7,8 @@
 //   - ErrInterrupt: Returned when the user interrupts the operation (Ctrl+C)
 //   - ErrGitHubFromFlagMissing: Returned when --github flag is used without --from
 //   - ErrUpToDate: Returned when an AppImage is already up to date
+//   - ErrUserAborted: Returned when the user cancels an interactive prompt (e.g. fuzzy finder)
+//   - ErrAlreadyInstalled: Returned when install is attempted for an app that is already present
 //
 // Usage:
 //
@@ -24,17 +26,17 @@ import "errors"
 
 var (
 	// ErrSilenceRequested is returned when a prompt is disabled because the user has requested silence.
-	ErrSilenceRequested = errors.New("prompt is disabled because user has requested silence")
+	ErrSilenceRequested = errors.New("cannot prompt: user requested silent mode")
 	// ErrNoReleaseFound is returned when no releases are found for an application.
-	ErrNoReleaseFound = errors.New("could not find any releases")
+	ErrNoReleaseFound = errors.New("cannot install: no releases found for this application")
 	// ErrInterrupt is returned when the user interrupts the operation (Ctrl+C).
-	ErrInterrupt = errors.New("interrupt")
+	ErrInterrupt = errors.New("interrupted by user")
 	// ErrGitHubFromFlagMissing is returned when --github flag is used without --from.
-	ErrGitHubFromFlagMissing = errors.New("github from flag missing")
+	ErrGitHubFromFlagMissing = errors.New("cannot install: --github requires --from owner/repo")
 	// ErrUpToDate is returned when an AppImage is already up to date.
-	ErrUpToDate = errors.New("up to date")
+	ErrUpToDate = errors.New("already up to date")
 	// ErrUserAborted is returned when the user cancels an interactive prompt (e.g. fuzzy finder).
-	ErrUserAborted = errors.New("user aborted")
+	ErrUserAborted = errors.New("cancelled by user")
 	// ErrAlreadyInstalled is returned when install is attempted for an app that is already present.
-	ErrAlreadyInstalled = errors.New("already installed")
+	ErrAlreadyInstalled = errors.New("cannot install: application already installed")
 )
