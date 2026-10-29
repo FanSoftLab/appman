@@ -393,12 +393,20 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 		// proceed to integrate
 	} else if appimage.skipIntegratePrompt {
 		appimage.Integrated = false
+		appimage.DesktopFile = ""
 		return nil
 	} else if cfg.Integrate == config.IntegrateAsk {
-		// Re-apply previous choice on updates without prompting
-		if appimage.Integrated || appimage.DesktopFile != "" {
-			// was integrated before — continue
+		// Only auto-continue when still integrated AND the .desktop file is present.
+		// If the user deleted the .desktop, treat that as opt-out — never recreate it.
+		stillIntegrated := appimage.Integrated &&
+			appimage.DesktopFile != "" &&
+			helpers.CheckIfFileExists(appimage.DesktopFile)
+		if stillIntegrated {
+			// proceed
 		} else {
+			// User removed desktop or never integrated — ask (or skip on silent via flags above)
+			appimage.Integrated = false
+			appimage.DesktopFile = ""
 			integrateEnabled := false
 			integrateEnabledPrompt := &survey.Confirm{
 				Message: "Do you want to integrate this appimage?",
@@ -413,6 +421,7 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 
 			if !integrateEnabled {
 				appimage.Integrated = false
+				appimage.DesktopFile = ""
 				return nil
 			}
 		}

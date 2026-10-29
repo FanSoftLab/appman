@@ -33,3 +33,20 @@ func TestAssetSameAppVersionedNames(t *testing.T) {
 		t.Error("different apps must not match")
 	}
 }
+
+func TestAssetScorePrefersVersioned(t *testing.T) {
+	versioned := assetScore("solidcraft-0.21.0-linux-x86_64.AppImage", "solidcraft.AppImage")
+	rolling := assetScore("solidcraft-linux-x86_64.AppImage", "solidcraft.AppImage")
+	if versioned <= rolling {
+		t.Fatalf("versioned score %d should beat rolling %d", versioned, rolling)
+	}
+}
+
+func TestAssetSameAppSolidcraft(t *testing.T) {
+	if !assetSameApp("solidcraft-0.21.0-linux-x86_64.AppImage", "solidcraft.AppImage") {
+		t.Fatal("expected solidcraft match")
+	}
+	if !assetSameApp("solidcraft-linux-x86_64.AppImage", "solidcraft-0.20.0-linux-x86_64.AppImage") {
+		t.Fatal("expected solidcraft family match")
+	}
+}

@@ -229,20 +229,20 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 			logger.Debugf("Inferred GitHub source %s/%s from download URL", owner, repo)
 		}
 	}
-	// Desktop integration decision for this install (bulk/silent updates re-use previous choice)
+	// Desktop integration decision for this install (bulk/silent updates re-use previous choice).
+	// ForceIntegrate / SkipIntegrate are set by UpdateInPlace after checking the .desktop
+	// still exists — never recreate a file the user deleted.
 	if options.ForceIntegrate {
 		app.forceIntegrate = true
 		app.Integrated = true
 	} else if options.SkipIntegrate {
 		app.skipIntegratePrompt = true
 		app.Integrated = false
+		app.DesktopFile = ""
 	} else if options.Silent && options.UpdateInplace {
-		// Silent inplace update without explicit flags: do not prompt
-		if app.Integrated {
-			app.forceIntegrate = true
-		} else {
-			app.skipIntegratePrompt = true
-		}
+		// Silent update without explicit flags: do not prompt and do not integrate
+		app.skipIntegratePrompt = true
+		app.Integrated = false
 	}
 	app.ExtractThumbnail(config.IconStore)
 	if err := app.ProcessDesktopFile(config); err != nil {
@@ -342,6 +342,64 @@ func maybeOfferPersonalCatalog(app *AppImage, cfg config.Store) {
 		return
 	}
 	fmt.Printf("%s  Added %s (GitHub %s) to personal catalog\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(slug))
+}
+
+
+// maybeOfferRemoveFromPersonalCatalog asks to remove a GitHub-sourced app from the personal catalog.
+// Only GitHub installs are offered (not direct URL / local file / official catalog-only).
+func maybeOfferRemoveFromPersonalCatalog(app *AppImage, cfg config.Store, options types.RemoveOptions) {
+	if app == nil {
+		return
+	}
+	// Display / index name
+	name := strings.TrimSpace(app.Executable)
+	if name == "" && app.Source.Meta.Slug != "" {
+		parts := strings.Split(app.Source.Meta.Slug, "/")
+		name = parts[len(parts)-1]
+	}
+	if name == "" {
+		return
+	}
+
+	// Personal catalog: GitHub only
+	if app.Source.Identifier != SourceGitHub {
+		return
+	}
+	slug := strings.TrimSpace(app.Source.Meta.Slug)
+	if slug == "" || strings.Count(slug, "/") != 1 {
+		return
+	}
+
+	m, err := catalog.NewManager(cfg.LocalStore)
+	if err != nil {
+		return
+	}
+	s, err := m.Settings()
+	if err != nil || !s.PersonalEnabled {
+		return
+	}
+	if !catalog.PersonalContains(m.Paths, name) {
+		return
+	}
+
+	// Skip prompt if --yes or --silent flag is set
+	if options.Yes || options.Silent {
+		return
+	}
+
+	fmt.Printf("%s  Remove %s from your personal app catalog? [y/N] ", tui.Blue("?"), tui.Yellow(name))
+	var line string
+	_, _ = fmt.Scanln(&line)
+	line = strings.TrimSpace(strings.ToLower(line))
+	if line != "y" && line != "yes" {
+		return
+	}
+
+	if err := catalog.PersonalRemove(m.Paths, name); err != nil {
+		fmt.Printf("%s  Could not update personal catalog: %s\n", tui.Yellow("!"), err.Error())
+		return
+	}
+	fmt.Printf("%s  Removed %s (GitHub %s) from personal catalog\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(slug))
 }
 
 
@@ -1081,12 +1139,13 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 		options.ForceIntegrate = true
 		options.SkipIntegrate = false
 	} else {
-		// Never integrated before — keep it that way on silent/bulk updates
-		if options.Silent {
-			options.SkipIntegrate = true
-			options.ForceIntegrate = false
-		}
+		// Not integrated (or user deleted .desktop) — never recreate on update
+		options.SkipIntegrate = true
+		options.ForceIntegrate = false
 	}
+
+	beforeSnap := *app
+	expectedVer := options.Version
 
 	err := Install(ctx, options, config)
 	if err != nil {
@@ -1108,6 +1167,14 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 		return updated, err
 	}
 
+	// Guarantee version is recorded when Install left it empty
+	if expectedVer != "" && updated.Version == "" {
+		updated.Version = expectedVer
+	}
+	if err := validateUpdateApplied(&beforeSnap, updated, expectedVer); err != nil {
+		return updated, err
+	}
+
 	// Restore original source so future updates still know the GitHub slug / index name
 	if prevSource.Identifier != "" {
 		updated.Source = prevSource
@@ -1120,7 +1187,13 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 	if prevInstalledAt != "" {
 		updated.InstalledAt = prevInstalledAt
 	}
-	updated.Integrated = prevIntegrated || updated.Integrated
+	// Never re-enable integration if the user had removed the .desktop file
+	if prevIntegrated {
+		updated.Integrated = true
+	} else {
+		updated.Integrated = false
+		updated.DesktopFile = ""
+	}
 	// Restore GitHub/catalog source profile (Install may have set DirectURL)
 	if prevSource.Identifier != "" {
 		updated.Source.Identifier = prevSource.Identifier
@@ -1145,6 +1218,43 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 	}
 
 	return updated, nil
+}
+
+// validateUpdateApplied checks that an update actually replaced the install
+// with a usable file and (when expected) a newer version.
+func validateUpdateApplied(before *AppImage, after *AppImage, expectedVersion string) error {
+	if after == nil {
+		return fmt.Errorf("update validation failed: app record missing after update")
+	}
+	if after.Filepath == "" {
+		return fmt.Errorf("update validation failed: empty install path")
+	}
+	fi, err := os.Stat(after.Filepath)
+	if err != nil {
+		return fmt.Errorf("update validation failed: file missing at %s: %w", after.Filepath, err)
+	}
+	if fi.Size() < 1024 {
+		return fmt.Errorf("update validation failed: file too small (%d bytes) — corrupt download?", fi.Size())
+	}
+	if expectedVersion != "" {
+		if after.Version == "" {
+			after.Version = expectedVersion
+		} else if helpers.CompareVersions(after.Version, expectedVersion) < 0 {
+			return fmt.Errorf("update validation failed: recorded version %s is older than expected %s",
+				after.Version, expectedVersion)
+		}
+	}
+	if before != nil && expectedVersion != "" && before.Version != "" {
+		// We expected an upgrade: recorded version must not stay on the old tag
+		if helpers.CompareVersions(before.Version, expectedVersion) < 0 {
+			if helpers.CompareVersions(after.Version, before.Version) == 0 &&
+				strings.EqualFold(strings.TrimSpace(after.Version), strings.TrimSpace(before.Version)) {
+				return fmt.Errorf("update validation failed: still at %s after update to %s",
+					before.Version, expectedVersion)
+			}
+		}
+	}
+	return nil
 }
 
 func update(ctx context.Context, options types.Options, config config.Store) (*AppImage, error) {
@@ -1481,11 +1591,12 @@ func buildInstallOptionsFromAsset(app *AppImage, options types.Options, asset *t
 		Silent:     options.Silent,
 		Version:    version,
 	}
-	// Preserve integration preference during source-based updates
-	if app.Integrated || app.DesktopFile != "" {
+	// Preserve integration only if the .desktop file still exists (user may have deleted it)
+	if app.Integrated && app.DesktopFile != "" && helpers.CheckIfFileExists(app.DesktopFile) {
 		opts.ForceIntegrate = true
-	} else if options.Silent {
+	} else {
 		opts.SkipIntegrate = true
+		opts.ForceIntegrate = false
 	}
 	return opts
 }
@@ -1616,6 +1727,9 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	// Record history when version is known
 	app.UpdateHistory = appendHistoryUpdate(normalizeHistoryEntries(app.UpdateHistory), app.Version, app.UpdatedAt, app.Size)
 
+	if err := validateUpdateApplied(nil, app, app.Version); err != nil {
+		return app, err
+	}
 	return saveUpdatedApp(app, config)
 }
 
@@ -1828,6 +1942,12 @@ func Remove(options types.RemoveOptions, config config.Store) error {
 	if !options.RemoveInPlace {
 		fmt.Printf("%s  %s removed successfully (including update history)\n", tui.Green("✓"), tui.Yellow(app.Executable))
 	}
+
+	// Offer to remove from personal catalog (only for non-inplace removals)
+	if !options.RemoveInPlace {
+		maybeOfferRemoveFromPersonalCatalog(app, config, options)
+	}
+
 	logger.Debugf("Removing all files completed successfully")
 
 	return bar.Finish()

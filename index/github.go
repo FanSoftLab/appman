@@ -162,33 +162,74 @@ func pickBestGitHubAsset(assets []*github.ReleaseAsset, preferredName string, pa
 		}
 	}
 
-	// 3. Same arch family as preferred name
-	if pref != "" {
-		prefLower := strings.ToLower(pref)
-		for _, a := range candidates {
-			if helpers.HasArch(*a.Name) && shareArchTokens(prefLower, strings.ToLower(*a.Name)) {
-				return a
-			}
-		}
-		for _, a := range candidates {
-			if helpers.HasArch(*a.Name) {
-				return a
-			}
-		}
-		return candidates[0]
-	}
+	// 3. Score candidates: prefer arch match + versioned filename over rolling names
+	//    e.g. solidcraft-0.21.0-linux-x86_64.AppImage > solidcraft-linux-x86_64.AppImage
+	return highestScoredAsset(candidates, pref)
+}
 
-	// preferredName empty — first-time selection
-	var archMatched []*github.ReleaseAsset
-	for _, a := range candidates {
-		if helpers.HasArch(*a.Name) {
-			archMatched = append(archMatched, a)
+func highestScoredAsset(candidates []*github.ReleaseAsset, preferredName string) *github.ReleaseAsset {
+	if len(candidates) == 0 {
+		return nil
+	}
+	prefLower := strings.ToLower(preferredName)
+	best := candidates[0]
+	bestScore := assetScore(*best.Name, prefLower)
+	for _, a := range candidates[1:] {
+		s := assetScore(*a.Name, prefLower)
+		if s > bestScore {
+			best = a
+			bestScore = s
 		}
 	}
-	if len(archMatched) > 0 {
-		return archMatched[0]
+	return best
+}
+
+func assetScore(name, preferredLower string) int {
+	n := strings.ToLower(name)
+	score := 0
+	if helpers.HasArch(n) {
+		score += 50
 	}
-	return candidates[0]
+	if preferredLower != "" && shareArchTokens(preferredLower, n) {
+		score += 30
+	}
+	// Prefer dotted version tokens (0.21.0) over arch digits alone (x86_64)
+	base := strings.TrimSuffix(n, ".appimage")
+	parts := strings.FieldsFunc(base, func(r rune) bool {
+		return r == '-' || r == '_'
+	})
+	for _, p := range parts {
+		if isVersionToken(p) {
+			score += 40
+			break
+		}
+	}
+	if len(parts) >= 4 {
+		score += 10
+	}
+	return score
+}
+
+func isVersionToken(p string) bool {
+	// 0.21.0 / v0.21.0 / 1.2.3-beta
+	p = strings.TrimPrefix(strings.ToLower(p), "v")
+	dots := 0
+	digits := 0
+	for _, r := range p {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '.':
+			dots++
+		case r == '-' || r == '_':
+			// ok in prerelease suffix
+		default:
+			if r < 'a' || r > 'z' {
+				return false
+			}
+		}
+	}
+	return digits >= 1 && dots >= 1
 }
 
 // assetSameApp reports whether candidate belongs to the same app as preferred asset name.

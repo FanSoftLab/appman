@@ -370,7 +370,12 @@ and the symlink in ~/.local/bin.
 
 EXAMPLES:
    appman remove <appname>
-   appman remove <appname>`,
+   appman remove <appname> --yes
+   appman remove <appname> --silent`,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Skip confirmation prompts"},
+			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Non-interactive mode with less output"},
+		},
 	}
 }
 

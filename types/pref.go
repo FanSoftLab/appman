@@ -59,6 +59,8 @@ type RemoveOptions struct {
 	Executable string
 	// Silent suppresses user-facing removal messages (e.g. during upgrade).
 	Silent bool
+	// Yes skips all confirmation prompts (non-interactive mode).
+	Yes bool
 
 	// optional for inplace updates
 	NewFilepath   string

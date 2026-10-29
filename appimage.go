@@ -112,5 +112,7 @@ func removeAppImageOptionsFromCLIContext(context *cli.Context) (types.RemoveOpti
 
 	return types.RemoveOptions{
 		Executable: executable,
+		Silent:     context.Bool("silent"),
+		Yes:        context.Bool("yes"),
 	}, nil
 }
