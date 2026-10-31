@@ -1,12 +1,5 @@
 package appimage
 
-import (
-	"context"
-
-	"appman/config"
-	"appman/types"
-)
-
 // ExampleInstall demonstrates installing an AppImage from the Appman catalog.
 // It shows the basic flow of creating install options and calling Install.
 //

@@ -345,28 +345,14 @@ func maybeOfferPersonalCatalog(app *AppImage, cfg config.Store) {
 }
 
 
-// maybeOfferRemoveFromPersonalCatalog asks to remove a GitHub-sourced app from the personal catalog.
-// Only GitHub installs are offered (not direct URL / local file / official catalog-only).
+// maybeOfferRemoveFromPersonalCatalog asks to remove an app from the personal catalog.
+// Works for all sources if the app exists in the personal catalog.
 func maybeOfferRemoveFromPersonalCatalog(app *AppImage, cfg config.Store, options types.RemoveOptions) {
 	if app == nil {
 		return
 	}
-	// Display / index name
 	name := strings.TrimSpace(app.Executable)
-	if name == "" && app.Source.Meta.Slug != "" {
-		parts := strings.Split(app.Source.Meta.Slug, "/")
-		name = parts[len(parts)-1]
-	}
 	if name == "" {
-		return
-	}
-
-	// Personal catalog: GitHub only
-	if app.Source.Identifier != SourceGitHub {
-		return
-	}
-	slug := strings.TrimSpace(app.Source.Meta.Slug)
-	if slug == "" || strings.Count(slug, "/") != 1 {
 		return
 	}
 
@@ -399,7 +385,7 @@ func maybeOfferRemoveFromPersonalCatalog(app *AppImage, cfg config.Store, option
 		fmt.Printf("%s  Could not update personal catalog: %s\n", tui.Yellow("!"), err.Error())
 		return
 	}
-	fmt.Printf("%s  Removed %s (GitHub %s) from personal catalog\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(slug))
+	fmt.Printf("%s  Removed %s from personal catalog\n", tui.Green("✓"), tui.Yellow(name))
 }
 
 
@@ -1212,9 +1198,9 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 		updated.Source.Meta.AssetName = prevSource.Meta.AssetName
 	}
 
-	// Persist restored metadata
+	// Persist restored metadata - critical for future updates to work correctly
 	if err := writeIndexFile(updated, types.InstallOptions{Executable: updated.Executable}, config); err != nil {
-		logger.Warnf("Failed to persist restored source metadata: %v", err)
+		return nil, fmt.Errorf("failed to persist restored source metadata: %w", err)
 	}
 
 	return updated, nil
@@ -1512,13 +1498,18 @@ func checkForNewerVersion(ctx context.Context, app *AppImage, options types.Opti
 func checkGitHubForNewerVersion(ctx context.Context, app *AppImage, options types.Options) (*types.AppmanDlAsset, string, error) {
 	slug := app.Source.Meta.Slug
 	if slug == "" {
-		return nil, "", nil
+		return nil, "", fmt.Errorf("GitHub source requires slug (owner/repo) in metadata")
 	}
 
 	preferred := app.Source.Meta.AssetName
 	if preferred == "" {
-		// Use executable name so we never pick a sibling AppImage from the same repo.
-		preferred = app.Executable + ".AppImage"
+		// Use AssetPattern for matching if available, fallback to executable name
+		if len(app.Source.Meta.AssetPattern) > 0 {
+			preferred = "" // Let GitHubFetchLatestReleaseOpts use pattern only
+		} else {
+			// Last resort: guess based on executable name
+			preferred = app.Executable + ".AppImage"
+		}
 	}
 	logger.Debugf("Checking GitHub releases for %s (%s)", app.Executable, slug)
 	result, err := index.GitHubFetchLatestReleaseOpts(ctx, index.GitHubFetchOptions{
