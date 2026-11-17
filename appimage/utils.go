@@ -1258,23 +1258,41 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 	normalizeSourceMetadata(app)
 
 	// Priority:
-	//  1. AppImageUpdate/zsync when .upd_info exists (unless --no-au)
-	//  2. Source-based fallback (GitHub / catalog)
+	//  1. Source-based check (GitHub / catalog) — avoids hanging zsync, updates Version field
+	//  2. AppImageUpdate/zsync when .upd_info exists (unless --no-au) — only for non-GitHub sources
+	//     or when source check couldn't run
 	//  3. Direct URL → no auto-update (unless GitHub repo can be inferred)
-	hasUpdInfo, err := checkIfUpdateInformationExists(app.Filepath)
-	if err != nil {
-		logger.Warnf("failed to check update info: %v", err)
-		hasUpdInfo = false
-	}
 
-	// Prefer GitHub/catalog source when a newer tagged release is available.
-	// This avoids hanging zsync and ensures the index Version field is updated.
+	// For GitHub/catalog sources, ALWAYS check the source API first.
+	// This avoids zsync picking up prereleases or wrong channels when the user
+	// has a stable version and only wants stable updates.
+	var sourceChecked bool
 	if app.Source.Identifier == SourceGitHub || app.Source.Identifier == SourceAppmanIndex {
 		asset, ver, cerr := checkForNewerVersion(ctx, app, options, config)
+		sourceChecked = true
 		if cerr == nil && asset != nil {
 			logger.Debugf("Source reports newer version for %s (%s) — using source update", app.Executable, ver)
 			return handleFallbackUpdate(ctx, options, config, app)
 		}
+		// No newer version found via source API (respecting --pre flag).
+		// For GitHub/catalog apps, do NOT fall back to zsync — the embedded
+		// update info may point to a different channel (e.g., prereleases).
+		// Only use zsync if explicitly requested via --use-au.
+		if !options.UseAppImageUpdate {
+			if cerr != nil {
+				logger.Debugf("Source check error for %s: %v", app.Executable, cerr)
+			} else {
+				logger.Debugf("No newer version via source for %s — skipping zsync (use --use-au to force)", app.Executable)
+			}
+			return app, exceptions.ErrUpToDate
+		}
+	}
+
+	// For non-GitHub sources, or when --use-au is explicitly set, try zsync
+	hasUpdInfo, err := checkIfUpdateInformationExists(app.Filepath)
+	if err != nil {
+		logger.Warnf("failed to check update info: %v", err)
+		hasUpdInfo = false
 	}
 
 	tryZsync := hasUpdInfo && !options.NoAppImageUpdate
@@ -1296,7 +1314,12 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 		}
 	}
 
-	return handleFallbackUpdate(ctx, options, config, app)
+	// If source wasn't checked yet (non-GitHub source), do it now as final fallback
+	if !sourceChecked {
+		return handleFallbackUpdate(ctx, options, config, app)
+	}
+
+	return app, exceptions.ErrUpToDate
 }
 
 // normalizeSourceMetadata fixes incomplete or legacy source records so updates

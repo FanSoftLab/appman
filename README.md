@@ -6,22 +6,33 @@
   <p align="center">
     The delightful package manager for AppImages
     <br>
-    <a href="https://github.com/nikolya/appman/issues/new">Report bug</a>
+    <a href="https://github.com/FanSoftLab/appman/issues/new">Report bug</a>
     ·
-    <a href="https://github.com/nikolya/appman/issues/new">Request feature</a>
+    <a href="https://github.com/FanSoftLab/appman/issues/new">Request feature</a>
   </p>
 </p>
 
 <div align="center">
 
-[![Go Version](https://img.shields.io/github/go-mod/go-version/nikolya/appman)](https://go.dev/)
-[![License](https://img.shields.io/github/license/nikolya/appman)](./LICENSE)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/nikolya/appman/go.yml?branch=main)](https://github.com/nikolya/appman/actions)
-[![Go Report Card](https://goreportcard.com/badge/github.com/nikolya/appman)](https://goreportcard.com/report/github.com/nikolya/appman)
-[![Go Reference](https://pkg.go.dev/badge/github.com/nikolya/appman.svg)](https://pkg.go.dev/github.com/nikolya/appman)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/FanSoftLab/appman)](https://go.dev/)
+[![License](https://img.shields.io/github/license/FanSoftLab/appman)](./LICENSE)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/FanSoftLab/appman/go.yml?branch=main)](https://github.com/FanSoftLab/appman/actions)
+[![Go Report Card](https://goreportcard.com/badge/github.com/FanSoftLab/appman)](https://goreportcard.com/report/github.com/FanSoftLab/appman)
+[![Go Reference](https://pkg.go.dev/badge/github.com/FanSoftLab/appman.svg)](https://pkg.go.dev/github.com/FanSoftLab/appman)
 
-<img src="assets/zap-firefox-install.gif" alt="Appman Installing Firefox">
+</div>
 
+## Screenshots
+
+<div align="center">
+  <img src="assets/appman-1.png" alt="Appman main interface" width="45%">
+  <img src="assets/appman-2.png" alt="Appman search" width="45%">
+  <br>
+  <img src="assets/appman-3.png" alt="Appman install" width="45%">
+  <img src="assets/appman-4.png" alt="Appman list" width="45%">
+  <br>
+  <img src="assets/appman-5.png" alt="Appman info" width="45%">
+  <img src="assets/appman-6.png" alt="Appman update" width="45%">
 </div>
 
 ## Origin
@@ -50,12 +61,6 @@ It can:
 Configuration lives in **`~/.config/appman/config.json`**. App data defaults to **`~/.local/applications`**.
 
 Third-party libraries and licenses: see [`LICENSES.md`](./LICENSES.md).
-
-## Demo
-
-![Appman Installing Firefox](assets/zap-firefox-install.gif)
-
-*Installing Firefox with `appman install <appname>`*
 
 ## Table of Contents
 
@@ -107,50 +112,50 @@ Third-party libraries and licenses: see [`LICENSES.md`](./LICENSES.md).
 Requires `curl` and a POSIX shell. Optional: `wget` for manual binary download.
 
 Always review scripts before piping to a shell — especially with `sudo`:
-- [install.sh](https://github.com/nikolya/appman/blob/main/install.sh)
-- [uninstall.sh](https://github.com/nikolya/appman/blob/main/uninstall.sh)
+- [install.sh](https://github.com/FanSoftLab/appman/blob/main/install.sh)
+- [uninstall.sh](https://github.com/FanSoftLab/appman/blob/main/uninstall.sh)
 
 #### Install
 
 **User install** (`~/.local/bin` — ensure it is on `$PATH`):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | bash
 ```
 
 **System-wide** (`/usr/local/bin`, needs write access):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s -- --prefix /usr/local
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | sudo bash -s -- --prefix /usr/local
 ```
 
 **Pass options after `-s --`:**
 ```bash
 # Install a specific binary from a URL or path
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- --from https://github.com/nikolya/appman/releases/download/continuous/appman-amd64
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | bash -s -- --from https://github.com/FanSoftLab/appman/releases/download/continuous/appman-amd64
 
 # Non-interactive
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- -y
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | bash -s -- -y
 ```
 
 #### Uninstall
 
 **Remove binary only** (prompts before touching config / AppImage data):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/uninstall.sh | bash
 ```
 
 **Also remove config** (`~/.config/appman`):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-config
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/uninstall.sh | bash -s -- -y --purge-config
 ```
 
 **Full purge** (config + AppImage data directory):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/uninstall.sh | bash -s -- -y --purge-all
 ```
 
 > Prefer downloading and reading the script first:
 > ```bash
-> curl -fsSL -o /tmp/appman-install.sh https://raw.githubusercontent.com/nikolya/appman/main/install.sh
+> curl -fsSL -o /tmp/appman-install.sh https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh
 > less /tmp/appman-install.sh
 > bash /tmp/appman-install.sh
 > ```
@@ -159,7 +164,7 @@ curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | 
 
 **System-wide installation** (needs `sudo`):
 ```bash
-sudo wget https://github.com/nikolya/appman/releases/download/continuous/appman-amd64 -O /usr/local/bin/appman
+sudo wget https://github.com/FanSoftLab/appman/releases/download/continuous/appman-amd64 -O /usr/local/bin/appman
 sudo chmod +x /usr/local/bin/appman
 appman --help
 ```
@@ -167,12 +172,12 @@ appman --help
 **Local installation** (requires `~/.local/bin` to be on `$PATH`):
 ```bash
 mkdir -p ~/.local/bin
-wget https://github.com/nikolya/appman/releases/download/continuous/appman-amd64 -O ~/.local/bin/appman
+wget https://github.com/FanSoftLab/appman/releases/download/continuous/appman-amd64 -O ~/.local/bin/appman
 chmod +x ~/.local/bin/appman
 appman --help
 ```
 
-> **NOTE:** Replace `amd64` with your machine architecture. Supported architectures are listed in the [release](https://github.com/nikolya/appman/releases/tag/v2-continuous) page.
+> **NOTE:** Replace `amd64` with your machine architecture. Supported architectures are listed in the [release](https://github.com/FanSoftLab/appman/releases/tag/v2-continuous) page.
 
 ### install.sh / uninstall.sh (from a git clone)
 
@@ -190,9 +195,9 @@ appman --help
 Same scripts over **cURL** (no clone):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- --prefix /usr/local
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | bash -s -- --prefix /usr/local
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/main/uninstall.sh | bash -s -- -y --purge-all
 ```
 
 Binary removal is unconditional (when found). Config and AppImage data require confirmation or `--purge-*` flags.
@@ -201,7 +206,7 @@ Binary removal is unconditional (when found). Config and AppImage data require c
 
 
 ```bash
-git clone https://github.com/nikolya/appman.git
+git clone git@github.com-fansoftlab:FanSoftLab/appman.git
 cd appman
 go build -o appman .
 ./appman --help
@@ -470,7 +475,7 @@ appman remove <appname> element zoom
 ### Updating appman itself
 
 Automatic self-update (`appman self-update`) is **temporarily disabled**.
-Install a newer build manually from the [Releases](https://github.com/nikolya/appman/releases) page when available, or rebuild from source.
+Install a newer build manually from the [Releases](https://github.com/FanSoftLab/appman/releases) page when available, or rebuild from source.
 
 ## Command Reference
 
@@ -719,7 +724,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install appman
         run: |
-          curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s
+          curl https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | sudo bash -s
       - name: Install test dependencies
         run: |
           appman install <appname> --silent --select-first
@@ -740,7 +745,7 @@ test_appimages:
   image: ubuntu:22.04
   before_script:
     - apt-get update && apt-get install -y curl wget fuse libfuse2
-    - curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s
+    - curl https://raw.githubusercontent.com/FanSoftLab/appman/main/install.sh | bash -s
   script:
     - export PATH="$HOME/.local/bin:$PATH"
     - appman install --silent --select-first vscodium
@@ -1070,8 +1075,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, testing, and con
 
 Thanks to all contributors! 🙏
 
-<a href="https://github.com/nikolya/appman/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=nikolya/appman" />
+<a href="https://github.com/FanSoftLab/appman/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=FanSoftLab/appman" />
 </a>
 
 ## License & attribution
@@ -1105,5 +1110,5 @@ Third-party library licenses and attributions are listed in [`LICENSES.md`](./LI
 - [Changelog](./CHANGELOG.md)
 - [Contributing](./CONTRIBUTING.md)
 - [Third-party licenses](./LICENSES.md)
-- [Issues](https://github.com/nikolya/appman/issues)
-- [Releases](https://github.com/nikolya/appman/releases)
+- [Issues](https://github.com/FanSoftLab/appman/issues)
+- [Releases](https://github.com/FanSoftLab/appman/releases)

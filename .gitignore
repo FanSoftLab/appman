@@ -1,5 +1,6 @@
 .kilo
 .idea
+.openidea
 .vscode
 *.AppImage
 dist/*
