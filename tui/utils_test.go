@@ -12,7 +12,7 @@ import (
 func TestColorFunctions(t *testing.T) {
 	testCases := []struct {
 		name      string
-		colorFunc func(string) string
+		colorFunc func(a ...interface{}) string
 		input     string
 		contains  string
 	}{

@@ -23,27 +23,38 @@ func ParseFlexibleTime(s string) time.Time {
 		s = strings.TrimSpace(s[:i])
 	}
 
-	layouts := []string{
+	// Layouts with explicit timezone - use time.Parse (UTC)
+	tzLayouts := []string{
 		time.RFC3339Nano,
 		time.RFC3339,
 		"2006-01-02 15:04:05.999999999 -0700 MST",
 		"2006-01-02 15:04:05.999999999 -0700 -0700",
 		"2006-01-02 15:04:05 -0700 MST",
 		"2006-01-02 15:04:05 -0700",
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02 15:04:05",
-		"2006-01-02 15:04",
-		"2006-01-02",
 	}
-	for _, layout := range layouts {
+	for _, layout := range tzLayouts {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t
 		}
-		// Also try parsing in local timezone for layouts without zone
+	}
+
+	// Layouts without timezone but with time component - use local timezone
+	localLayouts := []string{
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+	}
+	for _, layout := range localLayouts {
 		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
 			return t
 		}
 	}
+
+	// Date-only - use UTC (no timezone info, dates are typically UTC in indexes)
+	if t, err := time.Parse("2006-01-02", s); err == nil {
+		return t
+	}
+
 	return time.Time{}
 }
 

@@ -3,7 +3,6 @@ package helpers
 
 import (
 	"appman/types"
-	"errors"
 	"testing"
 )
 
@@ -97,7 +96,9 @@ func TestGetAssetFromName(t *testing.T) {
 			name:      "not found",
 			assetName: "app-x86.AppImage",
 			wantErr:   true,
-			check:     nil,
+			check: func(t *testing.T, asset types.AppmanDlAsset) {
+				// This won't be called since wantErr is true
+			},
 		},
 	}
 
@@ -108,9 +109,8 @@ func TestGetAssetFromName(t *testing.T) {
 				if err == nil {
 					t.Error("Expected error for non-existent asset")
 				}
-				var targetErr error = errors.New("could not find asset with name")
-				if !errors.Is(err, targetErr) {
-					t.Errorf("Error should match expected: %v", err)
+				if err.Error() != "could not find asset with name" {
+					t.Errorf("Error message = %q, want %q", err.Error(), "could not find asset with name")
 				}
 			} else {
 				if err != nil {
@@ -121,6 +121,19 @@ func TestGetAssetFromName(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGetAssetFromNameNotFoundErrorMessage(t *testing.T) {
+	assets := map[string]types.AppmanDlAsset{
+		"amd64": {Name: "app-amd64.AppImage"},
+	}
+	_, err := GetAssetFromName(assets, "nonexistent")
+	if err == nil {
+		t.Fatal("Expected error for non-existent asset")
+	}
+	if err.Error() != "could not find asset with name" {
+		t.Errorf("Error message = %q, want %q", err.Error(), "could not find asset with name")
 	}
 }
 

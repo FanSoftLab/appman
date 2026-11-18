@@ -3,6 +3,8 @@ package tui
 
 import (
 	"testing"
+
+	"github.com/schollz/progressbar/v3"
 )
 
 func TestNewProgressBar(t *testing.T) {

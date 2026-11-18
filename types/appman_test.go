@@ -222,15 +222,16 @@ func TestAppmanReleasesSortByReleaseDate(t *testing.T) {
 
 func TestInstallOptionsToRemoveOptions(t *testing.T) {
 	opts := InstallOptions{
-		Name:          "test-app",
-		Executable:    "test",
-		From:          "https://example.com/app.AppImage",
-		FromGithub:    false,
-		Force:         true,
-		SelectDefault: true,
-		Integrate:     true,
-		DoNotFilter:   false,
-		Silent:        false,
+		Name:                   "test-app",
+		Executable:             "test",
+		From:                   "https://example.com/app.AppImage",
+		FromGithub:             false,
+		ForceIntegrate:         true,
+		SelectFirst:            true,
+		SkipIntegrate:          true,
+		DoNotFilter:            false,
+		Silent:                 false,
+		RemovePreviousVersions: false,
 	}
 
 	removeOpts := opts.ToRemoveOptions()

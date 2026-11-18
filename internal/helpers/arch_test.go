@@ -7,12 +7,8 @@ import (
 )
 
 func TestHasArch(t *testing.T) {
-	// Save original GOARCH
-	originalGOARCH := runtime.GOARCH
-	defer func() {
-		// We can't actually change GOARCH at runtime, so we test against the current architecture
-		// and document what the expected behavior would be for each architecture
-	}()
+	// We can't actually change GOARCH at runtime, so we test against the current architecture
+	// and document what the expected behavior would be for each architecture
 
 	currentArch := runtime.GOARCH
 	archMap := ARCH[currentArch]

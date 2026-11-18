@@ -1,9 +1,9 @@
 package types
 
-// ExampleZapReleases_GetReleasesArray demonstrates getting release tags.
-func ExampleZapReleases_GetReleasesArray() {
-	releases := ZapReleases{
-		Releases: map[int]ZapRelease{
+// ExampleAppmanReleases_GetReleasesArray demonstrates getting release tags.
+func ExampleAppmanReleases_GetReleasesArray() {
+	releases := AppmanReleases{
+		Releases: map[int]AppmanRelease{
 			0: {Tag: "v2.0.0"},
 			1: {Tag: "v1.5.0"},
 			2: {Tag: "v1.0.0"},
@@ -15,10 +15,10 @@ func ExampleZapReleases_GetReleasesArray() {
 	// [v2.0.0 v1.5.0 v1.0.0]
 }
 
-// ExampleZapReleases_GetLatestRelease demonstrates getting the latest release tag.
-func ExampleZapReleases_GetLatestRelease() {
-	releases := ZapReleases{
-		Releases: map[int]ZapRelease{
+// ExampleAppmanReleases_GetLatestRelease demonstrates getting the latest release tag.
+func ExampleAppmanReleases_GetLatestRelease() {
+	releases := AppmanReleases{
+		Releases: map[int]AppmanRelease{
 			0: {Tag: "v2.0.0"},
 			1: {Tag: "v1.5.0"},
 		},
@@ -29,10 +29,10 @@ func ExampleZapReleases_GetLatestRelease() {
 	// v2.0.0
 }
 
-// ExampleZapReleases_GetAssetsFromTag demonstrates getting assets for a specific tag.
-func ExampleZapReleases_GetAssetsFromTag() {
-	releases := ZapReleases{
-		Releases: map[int]ZapRelease{
+// ExampleAppmanReleases_GetAssetsFromTag demonstrates getting assets for a specific tag.
+func ExampleAppmanReleases_GetAssetsFromTag() {
+	releases := AppmanReleases{
+		Releases: map[int]AppmanRelease{
 			0: {
 				Tag: "v2.0.0",
 				Assets: map[string]AppmanDlAsset{

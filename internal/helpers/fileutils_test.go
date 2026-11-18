@@ -42,8 +42,8 @@ func TestCopyFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to stat destination: %v", err)
 	}
-	if info.Mode().Perm() != 0o700 {
-		t.Errorf("Destination permissions = %o, want 0700", info.Mode().Perm())
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("Destination permissions = %o, want 0755", info.Mode().Perm())
 	}
 }
 
@@ -152,8 +152,8 @@ func TestCheckIfSymlinkExists(t *testing.T) {
 	if err := os.Symlink(dir, linkDir); err != nil {
 		t.Fatalf("Failed to create symlink to dir: %v", err)
 	}
-	if CheckIfSymlinkExists(linkDir) {
-		t.Error("CheckIfSymlinkExists should return false for symlink to directory (IsDir check)")
+	if !CheckIfSymlinkExists(linkDir) {
+		t.Error("CheckIfSymlinkExists should return true for symlink to directory")
 	}
 }
 

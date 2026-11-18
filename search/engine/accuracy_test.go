@@ -3,6 +3,8 @@ package engine
 
 import (
 	"testing"
+
+	"appman/types"
 )
 
 // TestSearchAccuracy tests that the search returns relevant results for known queries.

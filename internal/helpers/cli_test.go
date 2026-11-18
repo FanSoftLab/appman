@@ -5,7 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/AlecAivazis/survey/v2"
+	"appman/exceptions"
+	"appman/types"
 )
 
 func TestAskOne(t *testing.T) {
@@ -19,7 +20,7 @@ func TestAskOne(t *testing.T) {
 		expected error
 	}{
 		{"nil error", nil, nil},
-		{"interrupt error string", errors.New("interrupt"), ErrInterrupt},
+		{"interrupt error string", errors.New("interrupt"), exceptions.ErrInterrupt},
 		{"other error", errors.New("other error"), errors.New("other error")},
 	}
 
@@ -28,7 +29,7 @@ func TestAskOne(t *testing.T) {
 			// We can't directly test AskOne without a prompt, but we can verify
 			// the error conversion logic by checking the error message comparison
 			if tc.err != nil && tc.err.Error() == "interrupt" {
-				if !errors.Is(ErrInterrupt, ErrInterrupt) {
+				if !errors.Is(exceptions.ErrInterrupt, exceptions.ErrInterrupt) {
 					t.Error("ErrInterrupt should match itself")
 				}
 			}
@@ -71,7 +72,7 @@ func TestInteractiveSurveyEmptyArray(t *testing.T) {
 	if err == nil {
 		t.Error("InteractiveSurvey should return error for empty array")
 	}
-	if !errors.Is(err, ErrNoReleaseFound) {
+	if !errors.Is(err, exceptions.ErrNoReleaseFound) {
 		t.Errorf("Error should be ErrNoReleaseFound, got %v", err)
 	}
 }
@@ -106,7 +107,7 @@ func TestInteractiveSurveySilentNoSelectFirst(t *testing.T) {
 	if err == nil {
 		t.Error("InteractiveSurvey should return error for silent mode without select-first")
 	}
-	if !errors.Is(err, ErrSilenceRequested) {
+	if !errors.Is(err, exceptions.ErrSilenceRequested) {
 		t.Errorf("Error should be ErrSilenceRequested, got %v", err)
 	}
 }

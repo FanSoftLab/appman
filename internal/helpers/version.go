@@ -103,11 +103,21 @@ func parseSemverParts(v string) ([]int, bool) {
 	if m == nil {
 		return nil, false
 	}
+	// Reject pure digits with 5+ digits (date-like: 20240101) — allow single major version
+	// Require at least one dot, v prefix, OR single digit major version (< 5 digits)
+	matched := m[0]
+	if strings.Contains(matched, ".") || strings.HasPrefix(strings.ToLower(v), "v") {
+		// has dot or v prefix - valid
+	} else if len(matched) <= 4 {
+		// single number with <= 4 digits (e.g., "1", "12", "123", "1234") - valid major version
+	} else {
+		// 5+ digits without dot - likely date-like
+		return nil, false
+	}
 	parts := make([]int, 0, 4)
 	for i := 1; i < len(m); i++ {
 		if m[i] == "" {
-			parts = append(parts, 0)
-			continue
+			break // Stop at first missing part
 		}
 		n, err := strconv.Atoi(m[i])
 		if err != nil {
@@ -165,11 +175,7 @@ func DeriveAssetPattern(assetName string) []string {
 	}
 	base := strings.TrimSuffix(assetName, ".AppImage")
 	base = strings.TrimSuffix(base, ".appimage")
-	// Split on common separators
-	seps := func(r rune) bool {
-		return r == '_' || r == '-' || r == '.' || r == ' '
-	}
-	parts := strings.FieldsFunc(strings.ToLower(base), seps)
+	lower := strings.ToLower(base)
 
 	variantTokens := map[string]bool{
 		"x86_64": true, "amd64": true, "x64": true,
@@ -182,13 +188,36 @@ func DeriveAssetPattern(assetName string) []string {
 	}
 
 	var out []string
+	seen := make(map[string]bool)
+
+	// First, check for compound tokens (multi-part like x86_64)
+	compoundTokens := []string{"x86_64", "aarch64", "arm64", "armhf", "armv7", "i386", "i686"}
+	for _, ct := range compoundTokens {
+		if variantTokens[ct] && strings.Contains(lower, ct) && !seen[ct] {
+			out = append(out, ct)
+			seen[ct] = true
+			// Also mark substrings as seen to avoid duplicates from splitting
+			if ct == "x86_64" {
+				seen["x86"] = true
+				seen["64"] = true
+			}
+		}
+	}
+
+	// Split on common separators for remaining single-part tokens
+	seps := func(r rune) bool {
+		return r == '_' || r == '-' || r == '.' || r == ' '
+	}
+	parts := strings.FieldsFunc(lower, seps)
+
 	for _, p := range parts {
 		// Skip pure version-like segments
 		if semverCore.MatchString(p) {
 			continue
 		}
-		if variantTokens[p] {
+		if variantTokens[p] && !seen[p] {
 			out = append(out, p)
+			seen[p] = true
 		}
 	}
 	return out
@@ -215,7 +244,8 @@ func LooksLikeVersionToken(s string) bool {
 	if s == "" {
 		return false
 	}
-	if semverCore.MatchString(s) || semverCore.MatchString("v"+s) {
+	// Must match entire string as semver (no extra suffixes like -beta)
+	if semverCore.MatchString(s) && semverCore.FindString(s) == s {
 		return true
 	}
 	// pure digits date-like or build number

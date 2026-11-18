@@ -1,13 +1,5 @@
 package daemon
 
-import (
-	"context"
-	"time"
-
-	"appman/appimage"
-	"appman/config"
-)
-
 // ExampleSync demonstrates starting the appmand daemon synchronization loop.
 // The daemon runs a background goroutine that checks for updates every hour
 // and sends desktop notifications for any updated applications.

@@ -219,7 +219,7 @@ func TestDeriveAssetPattern(t *testing.T) {
 func TestMatchAssetPattern(t *testing.T) {
 	testCases := []struct {
 		name     string
-		name     string
+		asset    string
 		pattern  []string
 		expected bool
 	}{
@@ -234,9 +234,9 @@ func TestMatchAssetPattern(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := MatchAssetPattern(tc.name, tc.pattern)
+			result := MatchAssetPattern(tc.asset, tc.pattern)
 			if result != tc.expected {
-				t.Errorf("MatchAssetPattern(%q, %v) = %v, want %v", tc.name, tc.pattern, result, tc.expected)
+				t.Errorf("MatchAssetPattern(%q, %v) = %v, want %v", tc.asset, tc.pattern, result, tc.expected)
 			}
 		})
 	}

@@ -41,7 +41,7 @@ func CopyFile(src, dst string) (int64, error) {
 
 	defer func() { _ = source.Close() }()
 
-	destination, err := os.Create(dst)
+	destination, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
 		return 0, err
 	}
@@ -63,17 +63,17 @@ func CopyFile(src, dst string) (int64, error) {
 // Returns true if a file exists at the path, false otherwise.
 func CheckIfFileExists(filepath string) bool {
 	info, err := os.Stat(filepath)
-	if err == nil {
-		return true
-	}
-
-	if os.IsNotExist(err) || info.IsDir() {
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false
+		}
+		// anything else is not good
+		// https://stackoverflow.com/q/12518876
+		// Schrodinger: file may or may not exist. See err for details.
 		return false
 	}
-	// anything else is not good
-	// https://stackoverflow.com/q/12518876
-	// Schrodinger: file may or may not exist. See err for details.
-	return true
+
+	return !info.IsDir()
 }
 
 // CheckIfSymlinkExists checks if a path exists and is a symlink.
@@ -86,25 +86,17 @@ func CheckIfFileExists(filepath string) bool {
 // Returns true if a symlink exists at the path, false otherwise.
 func CheckIfSymlinkExists(filepath string) bool {
 	info, err := os.Lstat(filepath)
-	if info == nil {
-		return true
-	}
-
-	if info.IsDir() {
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false
+		}
+		// anything else is not good
+		// https://stackoverflow.com/q/12518876
+		// Schrodinger: file may or may not exist. See err for details.
 		return false
 	}
 
-	if info.Mode()&os.ModeSymlink != 0 {
-		return true
-	}
-
-	if os.IsNotExist(err) {
-		return false
-	}
-	// anything else is not good
-	// https://stackoverflow.com/q/12518876
-	// Schrodinger: file may or may not exist. See err for details.
-	return true
+	return info.Mode()&os.ModeSymlink != 0
 }
 
 // CheckIfDirectoryExists checks if a path exists and is a directory.
@@ -117,11 +109,10 @@ func CheckIfSymlinkExists(filepath string) bool {
 // Returns true if a directory exists at the path, false otherwise.
 func CheckIfDirectoryExists(filepath string) bool {
 	info, err := os.Stat(filepath)
-	if err == nil {
-		return true
-	}
-
-	if os.IsNotExist(err) {
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false
+		}
 		return false
 	}
 
