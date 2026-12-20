@@ -11,8 +11,8 @@
 #   ./uninstall.sh --yes --purge-all
 
 # cURL one-liner:
-#   curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+#   curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/uninstall.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/uninstall.sh | bash -s -- -y --purge-all
 set -euo pipefail
 
 readonly RED='\033[0;31m'

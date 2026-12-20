@@ -6,11 +6,11 @@
 #   ./install.sh --prefix /usr/local      # system-wide (needs sudo)
 #   ./install.sh --from ./dist/appman-linux-amd64
 #   ./install.sh --build                  # build with ./build.sh then install
-#   curl -fsSL .../install.sh | bash      # if published (pass --from URL)
+#   curl -fsSL .../install.sh | bash      # downloads the latest release
 
 # cURL one-liner (user install):
-#   curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- --prefix /usr/local
+#   curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | sudo bash -s -- --prefix /usr/local
 set -euo pipefail
 
 readonly RED='\033[0;31m'
@@ -19,16 +19,22 @@ readonly YELLOW='\033[1;33m'
 readonly BLUE='\033[0;34m'
 readonly NC='\033[0m'
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Empty when the script is piped from curl: then there is no local checkout to use.
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+	SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 PREFIX="${HOME}/.local"
 BIN_NAME="appman"
+RELEASES_URL="https://github.com/FanSoftLab/appman/releases/latest/download"
 FROM_PATH=""
 DO_BUILD=false
 ASSUME_YES=false
 
-log_info() { echo -e "${BLUE}ℹ${NC}  $*"; }
-log_ok() { echo -e "${GREEN}✓${NC}  $*"; }
-log_warn() { echo -e "${YELLOW}!${NC}  $*"; }
+# Messages go to stderr: resolve_binary runs inside $(...) and its stdout is the binary path.
+log_info() { echo -e "${BLUE}ℹ${NC}  $*" >&2; }
+log_ok() { echo -e "${GREEN}✓${NC}  $*" >&2; }
+log_warn() { echo -e "${YELLOW}!${NC}  $*" >&2; }
 log_err() { echo -e "${RED}✗${NC}  $*" >&2; }
 die() { log_err "$@"; exit 1; }
 
@@ -40,7 +46,8 @@ Install the appman binary and ensure the install directory is on PATH.
 
 OPTIONS:
   --prefix DIR     Install prefix (default: ~/.local → binary in ~/.local/bin)
-  --from PATH|URL  Binary to install (default: search ./dist, then build)
+  --from PATH|URL  Binary to install (default: ./dist or a build in a git
+                   clone, otherwise the latest release from GitHub)
   --build          Run ./build.sh before install
   -y, --yes        Non-interactive (skip PATH hints confirmation)
   -h, --help       Show this help
@@ -75,7 +82,7 @@ resolve_binary() {
 	if [[ -n "$FROM_PATH" ]]; then
 		if [[ "$FROM_PATH" =~ ^https?:// ]]; then
 			local tmp
-			tmp="$(mktemp)"
+			tmp="$(mktemp -t appman-download.XXXXXX)"
 			log_info "Downloading ${FROM_PATH}"
 			curl -fsSL "$FROM_PATH" -o "$tmp" || die "download failed"
 			chmod +x "$tmp"
@@ -95,6 +102,12 @@ resolve_binary() {
 		aarch64|arm64) arch="arm64" ;;
 	esac
 
+	if [[ -z "$SCRIPT_DIR" ]]; then
+		[[ "$DO_BUILD" == true ]] && die "--build needs a git clone: run ./install.sh --build inside it"
+		download_release "$os" "$arch"
+		return
+	fi
+
 	for cand in \
 		"${SCRIPT_DIR}/dist/${BIN_NAME}-${os}-${arch}" \
 		"${SCRIPT_DIR}/dist/${BIN_NAME}" \
@@ -107,9 +120,10 @@ resolve_binary() {
 		fi
 	done
 
+	# In a git clone: build from source. Piped from curl there is no build.sh.
 	if [[ "$DO_BUILD" == true ]] || [[ -f "${SCRIPT_DIR}/build.sh" ]]; then
 		log_info "No binary found — building with build.sh"
-		( cd "$SCRIPT_DIR" && bash ./build.sh --os "$os" --arch "$arch" ) || die "build failed"
+		( cd "$SCRIPT_DIR" && bash ./build.sh --os "$os" --arch "$arch" ) >&2 || die "build failed"
 		for cand in \
 			"${SCRIPT_DIR}/dist/${BIN_NAME}-${os}-${arch}" \
 			"${SCRIPT_DIR}/dist/${BIN_NAME}"
@@ -117,7 +131,22 @@ resolve_binary() {
 			[[ -f "$cand" ]] && { echo "$cand"; return; }
 		done
 	fi
-	die "No appman binary found. Build first or pass --from PATH"
+	download_release "$os" "$arch"
+}
+
+# download_release fetches the latest release binary for this OS and CPU.
+download_release() {
+	local os="$1" arch="$2" url tmp
+	url="${RELEASES_URL}/${BIN_NAME}-${os}-${arch}"
+	command -v curl >/dev/null 2>&1 || die "curl is required to download ${url}"
+	tmp="$(mktemp -t appman-download.XXXXXX)"
+	log_info "Downloading ${url}"
+	if ! curl -fsSL "$url" -o "$tmp"; then
+		rm -f "$tmp"
+		die "No release binary for ${os}-${arch}. Build from source: https://github.com/FanSoftLab/appman#install"
+	fi
+	chmod +x "$tmp"
+	echo "$tmp"
 }
 
 SRC="$(resolve_binary)"
@@ -125,6 +154,7 @@ log_info "Source binary: $SRC"
 
 mkdir -p "$BIN_DIR"
 install -m 755 "$SRC" "$TARGET"
+case "$SRC" in */appman-download.*) rm -f "$SRC" ;; esac
 log_ok "Installed ${TARGET}"
 
 # PATH check
