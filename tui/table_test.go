@@ -15,13 +15,13 @@ func TestVisibleWidth(t *testing.T) {
 	}{
 		{"empty string", "", 0},
 		{"simple ASCII", "hello", 5},
-		{"unicode characters", "hello 世界", 10},              // 5 ASCII + space + 2×2 CJK
-		{"ANSI color codes", "\x1b[31mred\x1b[0m", 3},       // "red" without ANSI
-		{"ANSI with unicode", "\x1b[32mgreen 世界\x1b[0m", 12}, // "green 世界" = 5+1+4
+		{"unicode characters", "hello 世界", 10},               // 5 ASCII + space + 2×2 CJK
+		{"ANSI color codes", "\x1b[31mred\x1b[0m", 3},        // "red" without ANSI
+		{"ANSI with unicode", "\x1b[32mgreen 世界\x1b[0m", 10}, // "green 世界" = 5+1+4
 		{"only ANSI codes", "\x1b[31m\x1b[0m", 0},
 		{"multiple ANSI codes", "\x1b[1m\x1b[31mbold red\x1b[0m", 8},
 		{"spaces", "  hello  ", 9},
-		{"tabs", "hello\tworld", 11}, // tab counts as 1
+		{"tabs", "hello\tworld", 10}, // control characters have no width
 	}
 
 	for _, tc := range testCases {
@@ -199,32 +199,26 @@ func TestTableAddRow(t *testing.T) {
 	}
 }
 
-func TestTableMinWidths(t *testing.T) {
-	// Test that minimum column widths are enforced
-	headers := []string{"Short", "A", "B", "LongHeader"}
-	rows := [][]string{
-		{"x", "y", "z", "w"},
-	}
-
+func TestTableAlignsColumnsIgnoringANSI(t *testing.T) {
 	var buf bytes.Buffer
 	table := &Table{
-		headers: headers,
-		rows:    rows,
-		out:     &buf,
+		headers: []string{"NAME", "VER"},
+		rows: [][]string{
+			{"\x1b[1mlong-name\x1b[0m", "1"},
+			{"a", "2"},
+		},
+		out: &buf,
 	}
 	table.Render()
-	output := buf.String()
 
-	// Check that minimum widths are respected
-	// mins = []int{12, 10, 8, 16}
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) < 3 {
-		t.Fatalf("Expected at least 3 lines (header, separator, row), got %d", len(lines))
+	lines := strings.Split(strings.TrimRight(StripANSI(buf.String()), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected header, separator and 2 rows, got %d lines: %q", len(lines), lines)
 	}
-
-	// Header line should have columns with at least min widths
-	headerLine := lines[0]
-	if len(headerLine) < 12+10+8+16+6 { // sum of mins + 3 gaps of 2
-		t.Errorf("Header line too short: %d", len(headerLine))
+	col := strings.Index(lines[0], "VER")
+	for _, l := range lines[2:] {
+		if got := strings.IndexAny(l, "12"); got != col {
+			t.Errorf("second column at %d, want %d in %q", got, col, l)
+		}
 	}
 }

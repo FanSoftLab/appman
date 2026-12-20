@@ -19,7 +19,7 @@ var (
 )
 
 // DefaultUpdateURLPrefix is the base URL for checking appman self-updates.
-const DefaultUpdateURLPrefix = "https://github.com/nikolya/appman/releases/download/continuous"
+const DefaultUpdateURLPrefix = "https://github.com/FanSoftLab/appman/releases/latest/download"
 
 func getVersion() string {
 	return fmt.Sprintf("Build:%s %s", BuildVersion, BuildTime)
@@ -62,7 +62,6 @@ func buildApp() *cli.App {
 
 	return app
 }
-
 
 // handleCLIError prints a user-facing message and exits.
 // Cancellations (Ctrl+C, fuzzy-finder abort) are not treated as failures.
@@ -184,10 +183,10 @@ func buildVersionCommand() *cli.Command {
 
 func buildInstallCommand() *cli.Command {
 	return &cli.Command{
-		Name:    "install",
-		Usage:   "Install an AppImage from catalog, GitHub, URL, or local file",
-		Aliases: []string{"i"},
-		Action:  installAppImageCliContextWrapper,
+		Name:      "install",
+		Usage:     "Install an AppImage from catalog, GitHub, URL, or local file",
+		Aliases:   []string{"i"},
+		Action:    installAppImageCliContextWrapper,
 		ArgsUsage: "[app-name]",
 		Description: `Install an AppImage onto your system.
 
@@ -393,7 +392,6 @@ EXAMPLES:
 	}
 }
 
-
 func buildExportCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "export",
@@ -556,7 +554,6 @@ NOTES:
 	}
 }
 
-
 func buildCatalogCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "catalog",
@@ -617,7 +614,7 @@ Install with --github / --from still works without catalogs.`,
 			{Name: "disable", Usage: "Disable official, personal, or a remote catalog", ArgsUsage: "<official|personal|remote-id>", Action: catalogDisableCli},
 			{
 				Name: "add", Usage: "Add a remote catalog (URL, GitHub repo, or local JSON)", ArgsUsage: "<url|path>",
-				Flags: []cli.Flag{&cli.StringFlag{Name: "name", Usage: "Local id/name"}},
+				Flags:  []cli.Flag{&cli.StringFlag{Name: "name", Usage: "Local id/name"}},
 				Action: catalogAddCli,
 			},
 			{Name: "remove", Aliases: []string{"rm"}, Usage: "Remove a remote catalog", ArgsUsage: "<remote-id>", Action: catalogRemoveRemoteCli},

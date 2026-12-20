@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"appman/internal/sanitize"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -93,6 +94,7 @@ func FetchDocument(origin string) (Document, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Document{}, fmt.Errorf("parse catalog: %w", err)
 	}
+	sanitize.Struct(&doc)
 	if doc.Apps == nil {
 		doc.Apps = []Entry{}
 	}
@@ -285,6 +287,7 @@ func LoadDocumentFile(path string) (Document, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Document{}, err
 	}
+	sanitize.Struct(&doc)
 	if doc.Apps == nil {
 		doc.Apps = []Entry{}
 	}

@@ -7,9 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/fatih/color"
 )
 
 func TestColorFunctions(t *testing.T) {
+	// Tests do not run in a terminal, so color is off by default.
+	prev := color.NoColor
+	color.NoColor = false
+	t.Cleanup(func() { color.NoColor = prev })
+
 	testCases := []struct {
 		name      string
 		colorFunc func(a ...interface{}) string

@@ -2,21 +2,20 @@
 package search
 
 import (
+	"appman/internal/indexcache"
+	"appman/internal/sanitize"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
-	"unicode"
 	"syscall"
-	"time"
+	"unicode"
 
 	"appman/appimage"
 	"appman/config"
@@ -87,7 +86,7 @@ func DefaultEngineOptions() EngineOptions {
 		CacheMode:      engine.CacheModeFile,
 		MaxCandidates:  1000,
 		EnableFuzzy:    false, // strict text match — list shrinks to real hits
-		ScoringWeights: nil, // use defaults
+		ScoringWeights: nil,   // use defaults
 	}
 }
 
@@ -129,40 +128,15 @@ func (e *Engine) FormatPreview(entryIdx, width, height int) string {
 
 // FetchCatalog fetches the catalog from the mirror.
 func FetchCatalog(mirror string) ([]types.AppmanIndex, error) {
-	targetURL := fmt.Sprintf("%s/%s", strings.TrimRight(mirror, "/"), "index.min.json")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	body, err := indexcache.Fetch(context.Background(), mirror)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, err
 	}
-
-	resp, err := (&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch catalog index: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("catalog returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read catalog response: %w", err)
-	}
-
 	var apps []types.AppmanIndex
 	if err := json.Unmarshal(body, &apps); err != nil {
 		return nil, fmt.Errorf("parse catalog index: %w", err)
 	}
+	sanitize.Struct(&apps)
 	return apps, nil
 }
 
@@ -301,8 +275,8 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 			cat = entry.Entry.Categories[0]
 		}
 
-		inner := listW - 2
-		catW := 12
+		inner := listW - 4 // 3 for the cursor mark, 1 before the panel border
+		catW := 14
 		if catW > inner/3 {
 			catW = inner / 3
 		}
@@ -321,28 +295,22 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 			catPart = fit(cat, catW)
 		}
 
-		var row string
-		if absIdx == selectedIdx {
-			row = tui.Green("►") + " "
-			if installed {
-				row += tui.Green(tui.PadRight(namePart, nameW))
-			} else {
-				row += tui.Yellow(tui.PadRight(namePart, nameW))
-			}
-			if catW > 0 {
-				row += " " + tui.Blue(tui.PadRight(catPart, catW))
-			}
-		} else {
-			row = "  "
-			if installed {
-				row += tui.Green(tui.PadRight(namePart, nameW))
-			} else {
-				row += tui.PadRight(namePart, nameW)
-			}
-			if catW > 0 {
-				row += " " + tui.PadRight(catPart, catW)
-			}
+		namePart = tui.PadRight(namePart, nameW)
+		if catW > 0 {
+			catPart = " " + tui.PadRight(catPart, catW)
 		}
+
+		if absIdx == selectedIdx {
+			// Full-width highlight bar for the cursor row.
+			return tui.Selected(tui.PadRight(" › "+namePart+catPart, listW))
+		}
+		row := "   "
+		if installed {
+			row += tui.Green(namePart)
+		} else {
+			row += namePart
+		}
+		row += tui.Dim(catPart)
 		return tui.PadRight(row, listW)
 	}
 
@@ -372,24 +340,31 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		b.WriteString(clear)
 
 		// Header
-		b.WriteString(tui.Blue("◆"))
 		b.WriteString(" ")
-		b.WriteString(tui.Yellow("Search"))
+		b.WriteString(tui.Cyan("◆"))
+		b.WriteString(" ")
+		b.WriteString(tui.Bold("Search"))
 		if categoryFilter != "" {
 			label := strings.TrimPrefix(categoryFilter, "category:")
-			b.WriteString("  ")
-			b.WriteString(tui.Blue("·"))
-			b.WriteString(" ")
-			b.WriteString(tui.Green(label))
+			b.WriteString(tui.Dim("  in "))
+			b.WriteString(tui.Cyan(label))
 		}
 		b.WriteString(nl)
-		b.WriteString("  ")
-		b.WriteString(tui.Blue("Query"))
-		b.WriteString("  ")
-		b.WriteString(query)
-		b.WriteString(tui.Yellow("█"))
+		b.WriteString(" ")
+		b.WriteString(tui.Cyan("›"))
+		b.WriteString(" ")
+		// Long queries show their end, so the line never wraps.
+		shown := query
+		for tui.VisibleWidth(shown) > width-6 {
+			shown = string([]rune(shown)[1:])
+		}
+		b.WriteString(shown)
+		b.WriteString(tui.Cyan("▏"))
+		if query == "" {
+			b.WriteString(tui.Dim("type a name, category or keyword"))
+		}
 		b.WriteString(nl)
-		b.WriteString(tui.Blue(strings.Repeat("─", width)))
+		b.WriteString(tui.Dim(strings.Repeat("─", width)))
 		b.WriteString(nl)
 
 		// Body
@@ -398,7 +373,7 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 			abs := scrollOff + row
 			var left string
 			if len(results) == 0 && row == 0 {
-				left = tui.PadRight("  "+tui.Yellow("No matches"), listW)
+				left = tui.PadRight("   "+tui.Dim("No matches. Try a shorter query."), listW)
 			} else if abs < len(results) {
 				left = listRow(abs, results[abs], listW)
 			} else {
@@ -406,44 +381,47 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 			}
 			b.WriteString(left)
 			if prevW > 0 {
-				b.WriteString(tui.Blue("│"))
+				b.WriteString(tui.Dim("│"))
+				b.WriteString(" ")
 				right := ""
 				if row < len(pLines) {
 					right = pLines[row]
 				}
-				b.WriteString(tui.PadRight(right, prevW))
+				// Cut every preview line to the panel: a wrapped line would push the frame off screen.
+				b.WriteString(tui.PadRight(tui.Truncate(right, prevW-1), prevW-1))
 			}
 			b.WriteString(nl)
 		}
 
 		// Footer
-		b.WriteString(tui.Blue(strings.Repeat("─", width)))
+		b.WriteString(tui.Dim(strings.Repeat("─", width)))
 		b.WriteString(nl)
-		b.WriteString("  ")
-		b.WriteString(tui.Blue("ℹ"))
-		// Format: found/total (e.g. 15/1353). Selection shown separately when useful.
 		found := totalHits
 		total := catalogTotal
 		if total <= 0 {
 			total = found
 		}
-		if found == 0 {
-			b.WriteString(fmt.Sprintf("  0/%d", total))
-		} else if selectedIdx >= 0 && selectedIdx < len(results) && found > 1 {
-			// "3 · 15/1353" — cursor position among matches, then found/total
-			b.WriteString(fmt.Sprintf("  %d · %d/%d", selectedIdx+1, found, total))
-		} else {
-			b.WriteString(fmt.Sprintf("  %d/%d", found, total))
+		counter := fmt.Sprintf("%d/%d", found, total)
+		if found > 1 && selectedIdx >= 0 && selectedIdx < len(results) {
+			counter = fmt.Sprintf("%d of %d · %d total", selectedIdx+1, found, total)
 		}
-		b.WriteString("  ·  ")
-		b.WriteString(tui.Yellow("↑/↓"))
-		b.WriteString(" move")
-		b.WriteString("  ·  ")
-		b.WriteString(tui.Yellow("Enter"))
-		b.WriteString(" install")
-		b.WriteString("  ·  ")
-		b.WriteString(tui.Yellow("Esc"))
-		b.WriteString(" quit")
+		key := func(k, label string) string {
+			return tui.Bold(k) + " " + tui.Dim(label)
+		}
+		// Add key hints in order of importance while they fit on one line.
+		footer := " " + tui.Dim(counter)
+		for _, k := range []string{
+			key("Enter", "install"),
+			key("Esc", "quit"),
+			key("↑↓", "move"),
+			key("Ctrl+U", "clear"),
+		} {
+			if tui.VisibleWidth(footer)+3+tui.VisibleWidth(k) > width-1 {
+				break
+			}
+			footer += "   " + k
+		}
+		b.WriteString(tui.Truncate(footer, width-1))
 		b.WriteString(nl)
 
 		fmt.Print(b.String())
@@ -489,7 +467,7 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 
 			cancelled := errInstall != nil && isInstallCancelled(errInstall)
 			if errInstall != nil && !cancelled {
-				fmt.Printf("%s  %s\n", tui.Red("✗"), errInstall.Error())
+				fmt.Printf("%s  %s\n", tui.Red("✗"), sanitize.String(errInstall.Error()))
 			}
 			if cancelled {
 				fmt.Printf("\n%s  Install cancelled\n", tui.Blue("ℹ"))
@@ -550,6 +528,14 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 						selectedIdx = 0
 					}
 					render()
+				case 72: // Home
+					selectedIdx = 0
+					render()
+				case 70: // End
+					if len(results) > 0 {
+						selectedIdx = len(results) - 1
+					}
+					render()
 				case 49: // ESC [ 1 3 ~ = F3 (xterm)
 					if len(key) >= 5 && key[3] == 51 && key[4] == 126 {
 						doInstall()
@@ -578,6 +564,12 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 			fmt.Print(showCursor)
 			term.Restore(fd, oldState)
 			return exceptions.ErrUserAborted
+		case 21: // Ctrl+U — clear the query
+			if query != "" {
+				query = ""
+				refreshSearch()
+				render()
+			}
 		case 127, 8: // Backspace
 			if len(query) > 0 {
 				r := []rune(query)
@@ -609,9 +601,6 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		}
 	}
 }
-
-
-
 
 func isInstallCancelled(err error) bool {
 	if err == nil {
@@ -653,17 +642,11 @@ func formatPreviewPanel(app types.AppmanIndex, col int, installedSet map[string]
 	var b strings.Builder
 
 	// Title + installed mark
-	b.WriteString(app.Name)
+	b.WriteString(tui.Bold(app.Name))
 	if isInstalled {
-		b.WriteString("  ✓")
+		b.WriteString("  " + tui.Green("✓ installed"))
 	}
-	b.WriteString("\n")
-	rule := col
-	if rule > 40 {
-		rule = 40
-	}
-	b.WriteString(strings.Repeat("─", rule))
-	b.WriteString("\n")
+	b.WriteString("\n\n")
 
 	row := func(k, v string) {
 		v = strings.TrimSpace(v)
@@ -674,13 +657,7 @@ func formatPreviewPanel(app types.AppmanIndex, col int, installedSet map[string]
 		if maxV < 8 {
 			maxV = 8
 		}
-		b.WriteString(fmt.Sprintf("%-11s %s\n", k, trunc(v, maxV)))
-	}
-
-	if isInstalled {
-		row("Status", "✓ installed")
-	} else {
-		row("Status", "not installed")
+		b.WriteString(tui.Dim(fmt.Sprintf("%-11s", k)) + " " + trunc(v, maxV) + "\n")
 	}
 
 	if app.Maintainer != "" {
@@ -720,39 +697,18 @@ func formatPreviewPanel(app types.AppmanIndex, col int, installedSet map[string]
 
 	b.WriteString("\n")
 	if isInstalled {
-		b.WriteString("✓ already installed")
+		b.WriteString(tui.Dim("Installed · appman update"))
 	} else {
-		b.WriteString("Enter · install")
+		b.WriteString(tui.Bold("Enter") + tui.Dim(" to install"))
 	}
 	return b.String()
 }
-
 
 func splitPreviewLines(str string, size int) []string {
 	if size < 8 {
 		size = 40
 	}
-	var out []string
-	rest := str
-	for rest != "" {
-		// Take a prefix whose visible width <= size
-		rs := []rune(rest)
-		lo, hi := 1, len(rs)
-		best := 1
-		for lo <= hi {
-			mid := (lo + hi) / 2
-			w := tui.VisibleWidth(string(rs[:mid]))
-			if w <= size {
-				best = mid
-				lo = mid + 1
-			} else {
-				hi = mid - 1
-			}
-		}
-		out = append(out, string(rs[:best]))
-		rest = string(rs[best:])
-	}
-	return out
+	return tui.Wrap(str, size)
 }
 
 func minInt(a, b int) int {
@@ -761,7 +717,6 @@ func minInt(a, b int) int {
 	}
 	return b
 }
-
 
 // RunSearchByName runs a non-interactive search by name.
 func RunSearchByName(mirror string, apps []types.AppmanIndex, name string) error {
@@ -839,17 +794,9 @@ func RunSearchByNameFiltered(mirror string, apps []types.AppmanIndex, name, filt
 	}
 
 	// ── Header ──────────────────────────────────────────
-	fmt.Printf("\n%s  Results for %s\n", tui.Blue("◆"), tui.Yellow(name))
-	fmt.Printf("  %d match(es)  ·  exact first, then partial\n", len(matches))
-	fmt.Println(tui.Blue(strings.Repeat("─", 60)))
-	fmt.Println()
+	tui.Section("Results for "+name, tui.StripANSI(tui.Count(len(matches), "match"))+", exact first")
 
-	tbl := tui.NewTable(
-		tui.Blue("NAME"),
-		tui.Blue("CATEGORY"),
-		tui.Blue("MAINTAINER"),
-		tui.Blue("SUMMARY"),
-	)
+	tbl := tui.NewTable("NAME", "CATEGORY", "MAINTAINER", "SUMMARY")
 	const maxRows = 25
 	for i, app := range matches {
 		if i >= maxRows {
@@ -864,32 +811,31 @@ func RunSearchByNameFiltered(mirror string, apps []types.AppmanIndex, name, filt
 			summary = "—"
 		}
 		tbl.AddRow(
-			tui.Yellow(app.Name),
-			cat,
-			orDash(app.Maintainer),
+			tui.Bold(app.Name),
+			tui.Cyan(cat),
+			tui.Dim(orDash(app.Maintainer)),
 			trunc(summary, 42),
 		)
 	}
 	tbl.Render()
 
 	if len(matches) > maxRows {
-		fmt.Printf("\n%s  … and %d more — refine the query\n", tui.Blue("ℹ"), len(matches)-maxRows)
+		fmt.Printf("\n  %s\n", tui.Dim(fmt.Sprintf("…and %d more. Refine the query to see them.", len(matches)-maxRows)))
 	}
 
-	fmt.Printf("\n%s\n", tui.Blue("Next steps"))
+	fmt.Printf("\n%s\n", tui.Header("Install"))
 	limit := 5
 	if len(matches) < limit {
 		limit = len(matches)
 	}
 	for i := 0; i < limit; i++ {
 		tok := installToken(matches[i])
-		fmt.Printf("  %s\n", tui.Green("appman install "+tok))
+		fmt.Printf("  %s\n", tui.Cyan("appman install "+tok))
 	}
-	if len(matches) > limit {
-		fmt.Printf("  %s\n", tui.Yellow("…"))
-	}
-	fmt.Printf("\n%s  Card for one app:  %s\n\n",
-		tui.Blue("ℹ"), tui.Yellow("appman search <exact-name>"))
+	fmt.Println()
+	tui.Hint("Details:", "appman search <exact-name>")
+	tui.Hint("Browse:", "appman search")
+	fmt.Println()
 	return nil
 }
 
@@ -901,7 +847,6 @@ func installToken(app types.AppmanIndex) string {
 	}
 	return strings.ToLower(name)
 }
-
 
 // installCatalogApp installs an app discovered in search.
 // Tries the Appman catalog first; if core.json is missing/empty, falls back to
@@ -992,13 +937,12 @@ func githubSlugFromApp(app types.AppmanIndex) string {
 	return ""
 }
 
-
 // promptInstallIfWanted asks the user whether to install now (TTY only).
 func promptInstallIfWanted(mirror string, app types.AppmanIndex) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return nil
 	}
-	fmt.Printf("\n%s  Install %s now? [y/N] ", tui.Blue("?"), tui.Yellow(installToken(app)))
+	fmt.Printf("\n%s Install %s now? %s ", tui.Cyan("?"), tui.Bold(installToken(app)), tui.Dim("[y/N]"))
 	var line string
 	_, _ = fmt.Scanln(&line)
 	line = strings.TrimSpace(strings.ToLower(line))
@@ -1068,26 +1012,23 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 	isInstalled := isAppInstalled(app, installedExecutables)
 
 	// Version/size only here (not in interactive preview) — avoids UI lag
-	hint := fetchReleaseHint(mirror, app.Name)
-	if hint == nil {
-		hint = fetchGitHubReleaseHint(app)
-	}
+	hint := fetchHint(mirror, app)
 
 	// ── Header ──────────────────────────────────────────
-	fmt.Println()
-	nameDisplay := tui.Yellow(app.Name)
+	meta := ""
 	if isInstalled {
-		nameDisplay = tui.Green(app.Name + " ✓ installed")
+		meta = "installed"
 	}
-	fmt.Printf("%s %s\n", tui.Blue("◆"), nameDisplay)
+	tui.Section(app.Name, meta)
 	if summary != "" && !strings.EqualFold(strings.TrimSpace(summary), strings.TrimSpace(app.Name)) {
-		fmt.Printf("  %s\n", trunc(summary, 72))
+		for _, line := range splitPreviewLines(summary, tui.RuleWidth()-2) {
+			fmt.Printf("  %s\n", line)
+		}
+		fmt.Println()
 	}
-	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
 
 	// ── Package ─────────────────────────────────────────
-	fmt.Println()
-	fmt.Printf("%s\n", tui.Blue("Package"))
+	fmt.Printf("%s\n", tui.Header("Package"))
 	if hint != nil && hint.Version != "" {
 		detailRow("Version", tui.Green(hint.Version))
 	}
@@ -1101,13 +1042,13 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 		detailRow("Maintainer", app.Maintainer)
 	}
 	if len(app.Categories) > 0 {
-		detailRow("Categories", strings.Join(app.Categories, ", "))
+		detailRow("Categories", tui.Truncate(strings.Join(app.Categories, ", "), tui.RuleWidth()-16))
 	}
 
 	// ── Links (sorted) ──────────────────────────────────
 	if len(app.Links) > 0 {
 		fmt.Println()
-		fmt.Printf("%s\n", tui.Blue("Links"))
+		fmt.Printf("%s\n", tui.Header("Links"))
 		links := append([]types.AppmanSource(nil), app.Links...)
 		sort.SliceStable(links, func(i, j int) bool {
 			return linkTypeRank(links[i].Type) < linkTypeRank(links[j].Type)
@@ -1117,28 +1058,19 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 			if typ == "" {
 				typ = "url"
 			}
-			fmt.Printf("  %s  %s\n", tui.PadRight(typ, 10), l.URL)
+			detailRow(typ, tui.Cyan(l.URL))
 		}
-	}
-
-	// ── Status ──────────────────────────────────────────
-	fmt.Println()
-	fmt.Printf("%s\n", tui.Blue("Status"))
-	if isInstalled {
-		detailRow("Installed", tui.Green("yes  ✓"))
-	} else {
-		detailRow("Installed", tui.Yellow("no"))
 	}
 
 	// ── Actions ─────────────────────────────────────────
 	fmt.Println()
-	fmt.Printf("%s\n", tui.Blue("Actions"))
 	if isInstalled {
-		fmt.Printf("  %s  Already installed — install is not available\n", tui.Green("✓"))
-		fmt.Printf("  Update    %s\n", tui.Yellow("appman update "+installName))
-		fmt.Printf("  Remove    %s\n", tui.Yellow("appman remove "+installName))
+		fmt.Printf("%s %s\n", tui.Green("✓"), "Installed")
+		tui.Hint("Update:", "appman update "+installName)
+		tui.Hint("Remove:", "appman remove "+installName)
 	} else {
-		fmt.Printf("  Install   %s\n", tui.Green("appman install "+installName))
+		fmt.Printf("%s %s\n", tui.Dim("○"), "Not installed")
+		tui.Hint("Install:", "appman install "+installName)
 		if err := promptInstallIfWanted(mirror, app); err != nil {
 			fmt.Printf("%s  %s\n", tui.Red("✗"), err.Error())
 		}
@@ -1146,9 +1078,8 @@ func printAppDetails(mirror string, app types.AppmanIndex) {
 	fmt.Println()
 }
 
-
 func detailRow(label, value string) {
-	fmt.Printf("  %s  %s\n", tui.PadRight(label, 12), value)
+	fmt.Printf("  %s %s\n", tui.Dim(tui.PadRight(label, 12)), value)
 }
 
 func linkTypeRank(t string) int {
@@ -1163,8 +1094,6 @@ func linkTypeRank(t string) int {
 		return 10
 	}
 }
-
-
 
 // presentSearchResults prints engine or fallback matches in the standard layout.
 func presentSearchResults(mirror, query, filter string, entries []engine.ScoredEntry) error {
@@ -1207,22 +1136,13 @@ func presentSearchResults(mirror, query, filter string, entries []engine.ScoredE
 	if title == "" {
 		title = filter
 	}
-	fmt.Printf("\n%s  Results for %s\n", tui.Blue("◆"), tui.Yellow(title))
+	meta := tui.StripANSI(tui.Count(len(entries), "match"))
 	if filter != "" && query != "" {
-		fmt.Printf("  Filter: %s  ·  %d match(es)\n", tui.Blue(filter), len(entries))
-	} else {
-		fmt.Printf("  %d match(es)\n", len(entries))
+		meta = "in " + filter + " · " + meta
 	}
-	fmt.Println(tui.Blue(strings.Repeat("─", 60)))
-	fmt.Println()
+	tui.Section("Results for "+title, meta)
 
-	tbl := tui.NewTable(
-		tui.Blue("NAME"),
-		tui.Blue("CATEGORY"),
-		tui.Blue("MAINTAINER"),
-		tui.Blue("SUMMARY"),
-		tui.Blue("STATUS"),
-	)
+	tbl := tui.NewTable("NAME", "CATEGORY", "MAINTAINER", "SUMMARY", "STATUS")
 	const maxRows = 25
 	for i, se := range entries {
 		if i >= maxRows {
@@ -1237,20 +1157,19 @@ func presentSearchResults(mirror, query, filter string, entries []engine.ScoredE
 		if summary == "" {
 			summary = "—"
 		}
-		
+
 		// Check if installed
 		isInstalled := isAppInstalled(app, installedExecutables)
-		status := tui.Yellow("—")
-		nameDisplay := tui.Yellow(app.Name)
+		status := tui.Dim("—")
+		nameDisplay := tui.Bold(app.Name)
 		if isInstalled {
 			status = tui.Green("✓ installed")
-			nameDisplay = tui.Green(app.Name)
 		}
-		
+
 		tbl.AddRow(
 			nameDisplay,
-			cat,
-			orDash(app.Maintainer),
+			tui.Cyan(cat),
+			tui.Dim(orDash(app.Maintainer)),
 			trunc(summary, 42),
 			status,
 		)
@@ -1258,26 +1177,29 @@ func presentSearchResults(mirror, query, filter string, entries []engine.ScoredE
 	tbl.Render()
 
 	if len(entries) > maxRows {
-		fmt.Printf("\n%s  … and %d more — refine the query\n", tui.Blue("ℹ"), len(entries)-maxRows)
+		fmt.Printf("\n  %s\n", tui.Dim(fmt.Sprintf("…and %d more. Refine the query to see them.", len(entries)-maxRows)))
 	}
 
-	fmt.Printf("\n%s\n", tui.Blue("Next steps"))
-	limit := 5
-	if len(entries) < limit {
-		limit = len(entries)
-	}
-	for i := 0; i < limit; i++ {
-		app := *entries[i].Entry
-		if isAppInstalled(app, installedExecutables) {
-			fmt.Printf("  %s\n", tui.Blue("appman update "+installToken(app)))
-		} else {
-			fmt.Printf("  %s\n", tui.Green("appman install "+installToken(app)))
+	// Suggest install commands only for apps that are not installed yet.
+	var suggest []string
+	for _, se := range entries {
+		if len(suggest) == 3 {
+			break
+		}
+		if !isAppInstalled(*se.Entry, installedExecutables) {
+			suggest = append(suggest, installToken(*se.Entry))
 		}
 	}
-	if len(entries) > limit {
-		fmt.Printf("  %s\n", tui.Yellow("…"))
+	if len(suggest) > 0 {
+		fmt.Printf("\n%s\n", tui.Header("Install"))
+		for _, tok := range suggest {
+			fmt.Printf("  %s\n", tui.Cyan("appman install "+tok))
+		}
 	}
-	fmt.Printf("\n%s  Card:  %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman search <exact-name>"))
+	fmt.Println()
+	tui.Hint("Details:", "appman search <exact-name>")
+	tui.Hint("Browse:", "appman search")
+	fmt.Println()
 	return nil
 }
 

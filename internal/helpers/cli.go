@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"appman/exceptions"
+	"appman/internal/sanitize"
 	"appman/types"
 	"github.com/AlecAivazis/survey/v2"
 )
@@ -71,8 +72,12 @@ func InteractiveSurvey(options InteractiveSurveyOptions) (string, error) {
 	default:
 		logger.Debugf("Preparing survey for %s selection", options.Classifier)
 
+		// Release tags and asset names come from GitHub: show them cleaned,
+		// but return the original value by index so lookups still match.
 		displayOptions := make([]string, len(options.Array))
-		copy(displayOptions, options.Array)
+		for i, v := range options.Array {
+			displayOptions[i] = sanitize.String(v)
+		}
 		if options.AllowBack {
 			displayOptions = append(displayOptions, BackOption)
 		}
@@ -80,17 +85,19 @@ func InteractiveSurvey(options InteractiveSurveyOptions) (string, error) {
 		prompt := &survey.Select{
 			Message: "Choose a " + options.Classifier,
 			Options: displayOptions,
-			Default: options.Array[0],
+			Default: displayOptions[0],
 		}
 
-		err := AskOne(prompt, &userResponse)
+		var idx int
+		err := AskOne(prompt, &idx)
 		if err != nil {
 			return "", err
 		}
 
-		if options.AllowBack && userResponse == BackOption {
+		if idx >= len(options.Array) {
 			return BackOption, nil
 		}
+		userResponse = options.Array[idx]
 	}
 
 	return userResponse, nil

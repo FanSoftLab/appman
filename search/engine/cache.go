@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"appman/internal/sanitize"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,10 +20,10 @@ type Cache struct {
 
 // CacheHeader stores metadata about the cached index.
 type CacheHeader struct {
-	Version     string
-	EntryCount  int
-	BuiltAt     time.Time
-	SchemaVer   int
+	Version    string
+	EntryCount int
+	BuiltAt    time.Time
+	SchemaVer  int
 }
 
 // CurrentSchemaVersion is the cache schema version.
@@ -59,7 +60,7 @@ func (c *Cache) loadFromFile() (*SearchIndex, bool, error) {
 	if c.filePath == "" {
 		return nil, false, nil
 	}
-	
+
 	data, err := os.ReadFile(c.filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -67,11 +68,11 @@ func (c *Cache) loadFromFile() (*SearchIndex, bool, error) {
 		}
 		return nil, false, err
 	}
-	
+
 	if len(data) == 0 {
 		return nil, false, nil
 	}
-	
+
 	// Decode header first
 	var header CacheHeader
 	// The file format: [header][index]
@@ -82,25 +83,25 @@ func (c *Cache) loadFromFile() (*SearchIndex, bool, error) {
 		_ = os.Remove(c.filePath)
 		return nil, false, nil
 	}
-	
+
 	if len(decoded) < 2 {
 		return nil, false, nil
 	}
-	
+
 	// Decode header
 	headerData, _ := msgpack.Marshal(decoded[0])
 	if err := msgpack.Unmarshal(headerData, &header); err != nil {
 		_ = os.Remove(c.filePath)
 		return nil, false, nil
 	}
-	
+
 	// Validate version
 	if header.Version != c.version || header.SchemaVer != CurrentSchemaVersion {
 		// Version mismatch - invalidate
 		_ = os.Remove(c.filePath)
 		return nil, false, nil
 	}
-	
+
 	// Decode index
 	indexData, _ := msgpack.Marshal(decoded[1])
 	var idx SearchIndex
@@ -108,7 +109,9 @@ func (c *Cache) loadFromFile() (*SearchIndex, bool, error) {
 		_ = os.Remove(c.filePath)
 		return nil, false, nil
 	}
-	
+
+	// The cache may predate input cleaning: clean entries again on load.
+	sanitize.Struct(&idx)
 	return &idx, true, nil
 }
 
@@ -117,7 +120,7 @@ func (c *Cache) Save(idx *SearchIndex) error {
 	if c.mode == CacheModeDisabled || idx == nil {
 		return nil
 	}
-	
+
 	switch c.mode {
 	case CacheModeFile:
 		return c.saveToFile(idx)
@@ -133,13 +136,13 @@ func (c *Cache) saveToFile(idx *SearchIndex) error {
 	if c.filePath == "" {
 		return nil
 	}
-	
+
 	// Ensure directory exists
 	dir := filepath.Dir(c.filePath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	
+
 	// Create header
 	header := CacheHeader{
 		Version:    c.version,
@@ -147,19 +150,19 @@ func (c *Cache) saveToFile(idx *SearchIndex) error {
 		BuiltAt:    idx.builtAt,
 		SchemaVer:  CurrentSchemaVersion,
 	}
-	
+
 	// Encode as [header, index] tuple
 	data, err := msgpack.Marshal([]interface{}{header, idx})
 	if err != nil {
 		return err
 	}
-	
+
 	// Write atomically using temp file
 	tmpPath := c.filePath + ".tmp"
 	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
 		return err
 	}
-	
+
 	return os.Rename(tmpPath, c.filePath)
 }
 

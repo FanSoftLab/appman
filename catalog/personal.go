@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"appman/internal/sanitize"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -21,6 +22,7 @@ func LoadPersonal(paths Paths) (Document, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Document{}, err
 	}
+	sanitize.Struct(&doc)
 	if doc.Apps == nil {
 		doc.Apps = []Entry{}
 	}
@@ -144,7 +146,6 @@ func PersonalContains(paths Paths, name string) bool {
 	return false
 }
 
-
 // PersonalEdit applies a patch to an existing personal catalog entry.
 func PersonalEdit(paths Paths, name string, patch EntryPatch) error {
 	name = strings.TrimSpace(name)
@@ -184,4 +185,3 @@ func PersonalGet(paths Paths, name string) (Entry, error) {
 	}
 	return Entry{}, fmt.Errorf("%q not found in personal catalog", name)
 }
-

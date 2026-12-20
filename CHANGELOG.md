@@ -25,8 +25,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update <appname>` updates a single app; `upgrade` updates all
 - Config path: `~/.config/appman/` (no `v2` suffix)
 - Default data directory: `~/.local/applications`
+- Terminal output: one visual style for all commands (section titles, dim headers and rules,
+  hint lines with the next command). Shorter `appman --help`; details stay in `appman <command> --help`
+- `upgrade`: status column (`up to date` / `updated` / `failed`) is aligned; apps sorted by name
+- `info` and `catalog list` use the new layout; catalogs are listed in search order
+- Interactive search: highlighted cursor row, word-wrapped preview, `Home`/`End`, `Ctrl+U` clears the query
+
+### Performance
+- `upgrade`: apps are checked in parallel (8 at a time), then only apps with an update are downloaded.
+  Checking 23 apps: 12.7 s → 1.6 s. A failed check is now reported as `failed`, not `up to date`
+- The catalog index (~1 MB) is cached in `~/.cache/appman` and revalidated with ETag after 10 minutes;
+  search and `catalog list` work offline with the last copy. `catalog list`: 207 ms → 16 ms
+- Search index builds 2× faster; `search --name`: 300 ms → 78 ms
+- App card (`appman search <name>`) asks the catalog and GitHub at the same time: ~1 s → 0.33 s
 
 ### Fixed
+- **Security:** text from catalogs, GitHub and server errors is cleaned before it reaches the terminal.
+  A remote catalog could embed escape sequences that rewrite the screen, set the clipboard (OSC 52)
+  or hide a link target (OSC 8). Release and asset names in install prompts are cleaned too.
+- `upgrade --dry-run` downloaded and installed updates; it now only checks and reports
+  `available` / `up to date` / `failed`, without downloading
+- Misaligned table columns: colored text was measured with its ANSI codes
+- Interactive search: preview and footer lines no longer wrap and push the frame off screen
+- `upgrade`: the "checking" row is no longer erased over AppImageUpdate output
 - Empty asset list panic after choosing a GitHub release without AppImages
 - Config key normalization (`AppImageSuffix` / `appimage_suffix`)
 - Treating `--github` as a download URL when flags are mis-ordered

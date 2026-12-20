@@ -5,19 +5,22 @@
 package appimage
 
 import (
+	"appman/internal/indexcache"
+	"appman/internal/sanitize"
 	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
+	"golang.org/x/term"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -249,6 +252,7 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		// On inplace update / silent mode, missing .desktop must not destroy the install.
 		if options.UpdateInplace || options.SkipIntegrate || options.Silent {
 			logger.Warnf("Desktop integration skipped for %s: %v", options.Executable, err)
+			tui.BreakPending()
 			fmt.Printf("%s  Desktop integration skipped (%s)\n", tui.Yellow("!"), err.Error())
 			app.Integrated = false
 		} else {
@@ -281,7 +285,6 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 
 	return nil
 }
-
 
 // maybeOfferPersonalCatalog asks to add a GitHub-sourced app to the personal catalog.
 // Only GitHub installs are offered (not direct URL / local file / official catalog-only).
@@ -344,7 +347,6 @@ func maybeOfferPersonalCatalog(app *AppImage, cfg config.Store) {
 	fmt.Printf("%s  Added %s (GitHub %s) to personal catalog\n", tui.Green("✓"), tui.Yellow(name), tui.Blue(slug))
 }
 
-
 // maybeOfferRemoveFromPersonalCatalog asks to remove an app from the personal catalog.
 // Works for all sources if the app exists in the personal catalog.
 func maybeOfferRemoveFromPersonalCatalog(app *AppImage, cfg config.Store, options types.RemoveOptions) {
@@ -387,7 +389,6 @@ func maybeOfferRemoveFromPersonalCatalog(app *AppImage, cfg config.Store, option
 	}
 	fmt.Printf("%s  Removed %s from personal catalog\n", tui.Green("✓"), tui.Yellow(name))
 }
-
 
 func fetchAsset(ctx context.Context, options types.InstallOptions, config config.Store) (types.InstallResult, string, string, error) {
 	result := types.InstallResult{}
@@ -612,7 +613,6 @@ func prepareTargetPath(options types.InstallOptions, config config.Store, asset 
 
 	return absPath, tmpTargetImagePath, nil
 }
-
 
 // validateDownloadedAppImage performs cheap checks before replacing an installed app.
 // Fails early so a bad download never wipes the previous installation metadata.
@@ -891,7 +891,6 @@ func removeBinPath(binFile string) error {
 	return nil
 }
 
-
 // Upgrade checks for and applies updates to all installed AppImages.
 // It iterates through all installed applications and attempts to update each one.
 // Apps that are already up-to-date are skipped. Results are printed to stdout.
@@ -908,7 +907,8 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 
 	updatedApps := []string{}
 	failedApps := []string{}
-	upToDate := 0
+	availableApps := []string{} // dry run only
+	upToDate, unchecked := 0, 0
 
 	if err != nil {
 		return updatedApps, fmt.Errorf("list apps: %w", err)
@@ -917,116 +917,277 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 	// Bulk update is always non-interactive (apt-like).
 	silent = true
 
-	total := len(apps)
-	fmt.Printf("\n%s  Checking %s installed app(s) for updates\n", tui.Blue("◆"), tui.Yellow(fmt.Sprintf("%d", total)))
-	if dryRun {
-		fmt.Printf("%s  Dry-run mode\n", tui.Blue("ℹ"))
-	}
-	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+	sort.Slice(apps, func(i, j int) bool {
+		return strings.ToLower(apps[i].Executable) < strings.ToLower(apps[j].Executable)
+	})
 
-	const statusCol = 48 // column where status text starts (approx, plain-text width)
+	// Name column width from the data, so long names never push the status column.
+	nameW := 8
+	for i := range apps {
+		nameW = max(nameW, tui.VisibleWidth(apps[i].Executable))
+	}
+	nameW = min(nameW, 24)
+	const verW = 20
+	const statusW = 10 // "up to date"
+
+	// row prints one line: "  icon name  status  version".
+	// Status comes before the version so it stays in one column even for "old → new".
+	row := func(icon, name, status, ver string) {
+		fmt.Printf("  %s %s  %s  %s\n",
+			icon,
+			tui.PadRight(tui.Bold(tui.Truncate(sanitize.String(name), nameW)), nameW),
+			tui.PadRight(status, statusW),
+			ver,
+		)
+	}
+
+	total := len(apps)
+	meta := tui.StripANSI(tui.Count(total, "app"))
+	if dryRun {
+		meta += " · dry run"
+	}
+	tui.Section("Checking for updates", meta)
+
+	// Phase 1: check every app in parallel. Checks are network-bound and
+	// independent; downloads stay sequential in phase 2 so output stays readable.
+	checks := checkAllUpdates(ctx, apps, config)
 
 	for i := range apps {
 		name := apps[i].Executable
-		ver := apps[i].Version
+		ver := sanitize.String(apps[i].Version)
 		if ver == "" {
 			ver = "—"
 		}
-
-		// Left part without trailing newline — status is appended on the same line
-		// when the check is fast (up to date). Downloads print below, then a result line.
-		tui.ResetEphemeralLines()
-		leftPlain := fmt.Sprintf("  →  %-20s  %-14s", name, ver)
-		fmt.Printf("  %s  %-20s  %-14s", tui.Blue("→"), tui.Yellow(name), tui.Blue(ver))
-
+		chk := checks[i]
 		options := types.Options{
 			Name:       name,
 			Executable: name,
 			Silent:     silent,
 		}
-		app, err := update(ctx, options, config)
 
-		if err != nil {
-			if errors.Is(err, exceptions.ErrUpToDate) {
-				fmt.Printf("%s\n", upgradeStatusPad(leftPlain, statusCol)+tui.Green("✓  up to date"))
-				upToDate++
-			} else {
-				tui.ClearEphemeralOutput()
-				fmt.Print("\033[1A\033[2K\r")
-				fmt.Printf("  %s  %-20s  %-14s%s\n",
-					tui.Blue("→"),
-					tui.Yellow(name),
-					tui.Blue(ver),
-					upgradeStatusPad(leftPlain, statusCol)+tui.Red("✗  failed"),
-				)
-				fmt.Printf("      %s\n", err.Error())
+		if dryRun {
+			switch {
+			case errors.Is(chk.err, errCannotCheck):
+				row(tui.Dim("·"), name, tui.Dim("no check"), tui.Dim(tui.Truncate(ver, verW)+"  no source to query without downloading"))
+				unchecked++
+			case chk.err != nil:
+				row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
+				printUpgradeError(chk.err)
 				failedApps = append(failedApps, name)
+			case chk.newVer == "":
+				row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
+				upToDate++
+			default:
+				row(tui.Cyan("↑"), name, tui.Cyan("available"),
+					tui.Dim(tui.Truncate(ver, verW)+" → ")+tui.Cyan(tui.Truncate(sanitize.String(chk.newVer), verW)))
+				availableApps = append(availableApps, name)
 			}
-		} else {
-			newVer := ""
-			if app != nil && app.Version != "" {
-				newVer = app.Version
-			}
-			// Erase download/progress lines and the pending name row, then one clean result line.
-			tui.ClearEphemeralOutput()
-			fmt.Print("\033[1A\033[2K\r") // pending row
+			continue
+		}
 
-			verShown := ver
-			if newVer != "" && newVer != ver {
-				verShown = ver + " → " + newVer
-			} else if newVer != "" {
-				verShown = newVer
+		// For GitHub and catalog sources the check is the same one update() runs
+		// first, so its result is final unless a newer version exists.
+		if chk.definitive {
+			if chk.err != nil {
+				row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
+				printUpgradeError(chk.err)
+				failedApps = append(failedApps, name)
+				continue
 			}
-			resultPlain := fmt.Sprintf("  →  %-20s  %-14s", name, truncateUpgradeVer(verShown, 28))
-			fmt.Printf("  %s  %-20s  %-14s%s\n",
-				tui.Blue("→"),
-				tui.Yellow(name),
-				tui.Green(truncateUpgradeVer(verShown, 28)),
-				upgradeStatusPad(resultPlain, statusCol)+tui.Green("✓  updated"),
-			)
+			if chk.newVer == "" {
+				row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
+				upToDate++
+				continue
+			}
+		}
+
+		// Pending row without newline: the result replaces it.
+		// Downloads print below; on update they are erased and one result line is drawn.
+		tui.ResetEphemeralLines()
+		fmt.Printf("  %s %s  %s",
+			tui.Dim("…"),
+			tui.PadRight(tui.Bold(tui.Truncate(sanitize.String(name), nameW)), nameW),
+			tui.Dim("updating"),
+		)
+		tui.BeginPending()
+
+		app, err := update(ctx, options, config)
+		finishPendingRow()
+
+		switch {
+		case err != nil && errors.Is(err, exceptions.ErrUpToDate):
+			row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
+			upToDate++
+		case err != nil:
+			row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
+			printUpgradeError(err)
+			failedApps = append(failedApps, name)
+		default:
+			newVer := ""
+			if app != nil {
+				newVer = sanitize.String(app.Version)
+			}
+			verShown := tui.Green(tui.Truncate(ver, verW))
+			if newVer != "" && newVer != ver {
+				verShown = tui.Dim(tui.Truncate(ver, verW)) + tui.Dim(" → ") + tui.Green(tui.Truncate(newVer, verW))
+			}
+			row(tui.Green("✓"), name, tui.Green("updated"), verShown)
 			updatedApps = append(updatedApps, name)
 		}
 	}
 
-	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
-	fmt.Printf("%s  %s updated · %s up to date · %s failed\n",
-		tui.Green("✓"),
-		tui.Green(fmt.Sprintf("%d", len(updatedApps))),
-		tui.Blue(fmt.Sprintf("%d", upToDate)),
-		tui.Red(fmt.Sprintf("%d", len(failedApps))),
-	)
-	if len(updatedApps) > 0 {
-		fmt.Printf("   %s  %s\n", tui.Blue("updated:"), strings.Join(updatedApps, ", "))
-	}
+	icon := tui.Green("✓")
 	if len(failedApps) > 0 {
-		fmt.Printf("   %s  %s\n", tui.Red("failed:"), strings.Join(failedApps, ", "))
+		icon = tui.Yellow("!")
+	}
+	if dryRun {
+		text := fmt.Sprintf("%s available · %s up to date · %s",
+			tui.Bold(fmt.Sprint(len(availableApps))), tui.Bold(fmt.Sprint(upToDate)), tui.Failed(len(failedApps)))
+		if unchecked > 0 {
+			text += fmt.Sprintf(" · %s not checked", tui.Bold(fmt.Sprint(unchecked)))
+		}
+		tui.Summary(icon, text)
+		if len(availableApps) > 0 {
+			tui.Hint("Install:", "appman upgrade")
+		}
+		fmt.Println()
+		return nil, nil
+	}
+	tui.Summary(icon, fmt.Sprintf("%s updated · %s up to date · %s",
+		tui.Bold(fmt.Sprint(len(updatedApps))), tui.Bold(fmt.Sprint(upToDate)), tui.Failed(len(failedApps))))
+	if len(failedApps) > 0 {
+		fmt.Printf("  %s %s\n", tui.Dim("Failed:"), sanitize.String(strings.Join(failedApps, ", ")))
+		tui.Hint("Retry:", "appman update <appname>")
 	}
 	fmt.Println()
 
 	return updatedApps, nil
 }
 
-// upgradeStatusPad returns spaces so that status text starts near statusCol.
-func upgradeStatusPad(leftPlain string, statusCol int) string {
-	w := len([]rune(leftPlain))
-	pad := statusCol - w
-	if pad < 2 {
-		pad = 2
-	}
-	return strings.Repeat(" ", pad)
+// errCannotCheck means the app can only be updated by AppImageUpdate/zsync,
+// which downloads while it checks, so a dry run cannot ask for the version.
+var errCannotCheck = errors.New("no source to check without downloading")
+
+// updateCheck is the result of checking one app for updates.
+type updateCheck struct {
+	newVer     string // "" when up to date
+	err        error
+	definitive bool // source is GitHub or catalog: update() would run the same check
 }
 
-func truncateUpgradeVer(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
+// upgradeCheckWorkers bounds parallel update checks: enough to hide network
+// latency, few enough to stay polite to GitHub and the catalog mirror.
+const upgradeCheckWorkers = 8
+
+// checkAllUpdates checks all apps in parallel and returns results in input order.
+// On a terminal it shows a "Checking n/total" counter while it works.
+func checkAllUpdates(ctx context.Context, apps []AppImage, cfg config.Store) []updateCheck {
+	results := make([]updateCheck, len(apps))
+	showProgress := term.IsTerminal(int(os.Stdout.Fd()))
+
+	var (
+		mu   sync.Mutex
+		done int
+	)
+	progress := func() {
+		if showProgress {
+			fmt.Printf("\r\033[2K  %s", tui.Dim(fmt.Sprintf("Checking %d/%d…", done, len(apps))))
+		}
 	}
-	if max < 2 {
-		return string(r[:max])
+	progress()
+
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < min(upgradeCheckWorkers, len(apps)); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				opts := types.Options{Name: apps[i].Executable, Executable: apps[i].Executable, Silent: true}
+				ver, definitive, err := checkUpdateSource(ctx, opts, cfg)
+				results[i] = updateCheck{newVer: ver, err: err, definitive: definitive}
+				mu.Lock()
+				done++
+				progress()
+				mu.Unlock()
+			}
+		}()
 	}
-	return string(r[:max-1]) + "…"
+	for i := range apps {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+
+	if showProgress {
+		fmt.Print("\r\033[2K")
+	}
+	return results
 }
 
+// checkUpdateSource reports the newer version for one installed app without
+// downloading anything ("" when up to date), and whether the app has a GitHub
+// or catalog source, where update() runs exactly this check first.
+func checkUpdateSource(ctx context.Context, options types.Options, cfg config.Store) (string, bool, error) {
+	app, err := loadAppFromIndex(options, cfg)
+	if err != nil {
+		return "", false, err
+	}
+	if app == nil || app.Executable == "" {
+		return "", false, fmt.Errorf("%s is not installed", options.Executable)
+	}
+	normalizeSourceMetadata(app)
+
+	definitive := false
+	switch app.Source.Identifier {
+	case SourceGitHub, SourceAppmanIndex:
+		definitive = true
+	case SourceDirectURL:
+		if _, _, ok := parseGitHubRepoFromURL(app.Source.Meta.Slug); !ok {
+			return "", false, errCannotCheck
+		}
+	default:
+		if hasUpd, _ := checkIfUpdateInformationExists(app.Filepath); hasUpd {
+			return "", false, errCannotCheck
+		}
+	}
+
+	asset, ver, err := checkForNewerVersion(ctx, app, options, cfg)
+	if err != nil {
+		return "", definitive, err
+	}
+	if asset == nil {
+		return "", definitive, nil
+	}
+	if ver == "" {
+		ver = asset.Name
+	}
+	return ver, definitive, nil
+}
+
+// printUpgradeError prints an error under its row, wrapped and indented.
+func printUpgradeError(err error) {
+	for _, line := range tui.Wrap(sanitize.String(err.Error()), tui.TermWidth()-6) {
+		fmt.Printf("    %s\n", tui.Dim(line))
+	}
+}
+
+// finishPendingRow prepares the line for an Upgrade result row.
+//   - Nothing printed: erase the pending row in place.
+//   - Only download lines printed: erase them and the pending row above them.
+//   - Other output broke the row: keep everything (the row labels that output)
+//     and print the result below.
+func finishPendingRow() {
+	if tui.EndPending() {
+		tui.ResetEphemeralLines()
+		fmt.Print("\r")
+		return
+	}
+	if tui.ClearEphemeralOutput() > 0 {
+		fmt.Print("\033[1A")
+	}
+	fmt.Print("\r\033[2K")
+}
 
 func Update(ctx context.Context, options types.Options, config config.Store) error {
 	app, err := update(ctx, options, config)
@@ -1632,6 +1793,8 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 		ctx = context.Background()
 	}
 	logger.Debugf("Creating new updater instance from %s", app.Filepath)
+	// AppImageUpdate prints its own progress.
+	tui.BreakPending()
 
 	type zsyncOut struct {
 		path string
@@ -1734,6 +1897,7 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	}
 	if err := app.ProcessDesktopFile(config); err != nil {
 		logger.Warnf("Desktop integration skipped after zsync for %s: %v", app.Executable, err)
+		tui.BreakPending()
 		fmt.Printf("%s  Desktop integration skipped (%s)\n", tui.Yellow("!"), err.Error())
 		app.Integrated = false
 	}
@@ -1746,7 +1910,6 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	}
 	return saveUpdatedApp(app, config)
 }
-
 
 // appendHistoryUpdate appends an "update" event for the version that is now installed.
 // Skips the entry if the last history event is already the same version with action update.
@@ -1793,7 +1956,6 @@ func saveUpdatedApp(app *AppImage, config config.Store) (*AppImage, error) {
 
 	return app, nil
 }
-
 
 // refreshVersionFromSource updates app.Version from GitHub latest release when possible.
 func refreshVersionFromSource(app *AppImage) {
@@ -2052,9 +2214,9 @@ func CollectHistory(config config.Store, appName string) ([]HistoryEvent, error)
 }
 
 // normalizeHistoryEntries cleans legacy / buggy history:
-//  - drops "update" that duplicates the same version as a previous "install"
-//    with the same (or empty) timestamp
-//  - collapses consecutive identical (version, action) pairs
+//   - drops "update" that duplicates the same version as a previous "install"
+//     with the same (or empty) timestamp
+//   - collapses consecutive identical (version, action) pairs
 func normalizeHistoryEntries(in []UpdateEntry) []UpdateEntry {
 	if len(in) == 0 {
 		return nil
@@ -2121,22 +2283,8 @@ func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store)
 	if name == "" || cfg.MirrorRoot == "" {
 		return ""
 	}
-	url := strings.TrimRight(cfg.MirrorRoot, "/") + "/index.min.json"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	data, err := indexcache.Fetch(ctx, cfg.MirrorRoot)
 	if err != nil {
-		return ""
-	}
-	resp, err := (&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
 		return ""
 	}
 	var entries []struct {
@@ -2146,9 +2294,10 @@ func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store)
 			URL  string `json:"url"`
 		} `json:"links"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+	if err := json.Unmarshal(data, &entries); err != nil {
 		return ""
 	}
+	sanitize.Struct(&entries)
 	for _, e := range entries {
 		if strings.ToLower(e.Name) != name {
 			continue

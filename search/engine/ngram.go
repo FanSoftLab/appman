@@ -20,14 +20,14 @@ const (
 func GenerateTrigrams(s string) []uint32 {
 	// Normalize to NFC and lowercase (Latin + Cyrillic + …)
 	s = normalizeQuery(s)
-	
+
 	// Pad with boundaries: ^ at start, $ at end
 	// e.g., "firefox" -> "^fi", "fir", "ire", "ref", "efo", "fox", "ox$"
 	runes := []rune(s)
 	if len(runes) == 0 {
 		return nil
 	}
-	
+
 	// Pre-allocate: len(runes) + 2 for boundaries, minus 2 for trigram size = len+1 trigrams max
 	// Actually: with boundaries we have len+2 runes, producing len trigrams
 	maxTrigrams := len(runes) + 1
@@ -35,11 +35,11 @@ func GenerateTrigrams(s string) []uint32 {
 		maxTrigrams = 1
 	}
 	trigrams := make([]uint32, 0, maxTrigrams)
-	
+
 	// Add start boundary
 	prev2 := '^'
 	prev1 := '^'
-	
+
 	for _, r := range runes {
 		// Only process printable characters, skip control chars
 		if unicode.IsControl(r) {
@@ -53,94 +53,44 @@ func GenerateTrigrams(s string) []uint32 {
 		prev2 = prev1
 		prev1 = r
 	}
-	
+
 	// Add end boundary
 	var h uint32 = fnvOffset32
 	h = (h ^ uint32(prev2)) * fnvPrime32
 	h = (h ^ uint32(prev1)) * fnvPrime32
 	h = (h ^ uint32('$')) * fnvPrime32
 	trigrams = append(trigrams, h)
-	
+
 	return trigrams
 }
 
 // BuildNgramIndex creates an inverted index mapping trigram hashes to sorted entry indices.
+// Entries are visited in index order and each trigram is added once per entry,
+// so every posting list is built already sorted and without duplicates.
 func BuildNgramIndex(entries []types.AppmanIndex) map[uint32][]uint32 {
-	index := make(map[uint32]map[int]struct{})
-	
-	for i, entry := range entries {
-		// Collect all trigrams from all searchable fields
-		allTrigrams := make(map[uint32]struct{})
-		
-		// Name (highest weight)
-		for _, h := range GenerateTrigrams(entry.Name) {
-			allTrigrams[h] = struct{}{}
-		}
-		// ID
-		for _, h := range GenerateTrigrams(entry.ID) {
-			allTrigrams[h] = struct{}{}
-		}
-		// Summary
-		for _, h := range GenerateTrigrams(entry.Summary) {
-			allTrigrams[h] = struct{}{}
-		}
-		// Maintainer
-		for _, h := range GenerateTrigrams(entry.Maintainer) {
-			allTrigrams[h] = struct{}{}
-		}
-		// Categories
-		for _, cat := range entry.Categories {
-			for _, h := range GenerateTrigrams(cat) {
-				allTrigrams[h] = struct{}{}
-			}
-		}
-		
-		// Add entry index to each trigram's posting list
-		for h := range allTrigrams {
-			if index[h] == nil {
-				index[h] = make(map[int]struct{})
-			}
-			index[h][i] = struct{}{}
-		}
-	}
-	
-	// Convert to sorted slices for efficient intersection
-	result := make(map[uint32][]uint32, len(index))
-	for h, entriesMap := range index {
-		postings := make([]uint32, 0, len(entriesMap))
-		for idx := range entriesMap {
-			postings = append(postings, uint32(idx))
-		}
-		// Sort for efficient merging
-		quickSortUint32(postings)
-		result[h] = postings
-	}
-	
-	return result
-}
+	result := make(map[uint32][]uint32, 1<<14)
+	seen := make(map[uint32]struct{}, 256) // trigrams of the current entry
 
-// quickSortUint32 sorts a slice of uint32 in place.
-func quickSortUint32(a []uint32) {
-	if len(a) < 2 {
-		return
+	for i, entry := range entries {
+		clear(seen)
+		add := func(s string) {
+			for _, h := range GenerateTrigrams(s) {
+				if _, dup := seen[h]; dup {
+					continue
+				}
+				seen[h] = struct{}{}
+				result[h] = append(result[h], uint32(i))
+			}
+		}
+		add(entry.Name)
+		add(entry.ID)
+		add(entry.Summary)
+		add(entry.Maintainer)
+		for _, cat := range entry.Categories {
+			add(cat)
+		}
 	}
-	pivot := a[len(a)/2]
-	i, j := 0, len(a)-1
-	for i <= j {
-		for a[i] < pivot {
-			i++
-		}
-		for a[j] > pivot {
-			j--
-		}
-		if i <= j {
-			a[i], a[j] = a[j], a[i]
-			i++
-			j--
-		}
-	}
-	quickSortUint32(a[:j+1])
-	quickSortUint32(a[i:])
+	return result
 }
 
 // CandidateSet returns candidate entry indices for a query string.
@@ -149,12 +99,12 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 	if maxCandidates <= 0 {
 		maxCandidates = idx.entryCount
 	}
-	
+
 	queryTrigrams := GenerateTrigrams(query)
 	if len(queryTrigrams) == 0 {
 		return nil
 	}
-	
+
 	// Count trigram frequencies to find rarest trigrams first
 	type trigramFreq struct {
 		hash  uint32
@@ -166,23 +116,23 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 			freqs = append(freqs, trigramFreq{h, len(postings)})
 		}
 	}
-	
+
 	if len(freqs) == 0 {
 		return nil
 	}
-	
+
 	// Sort by frequency (rarest first) for efficient intersection
 	sort.Slice(freqs, func(i, j int) bool { return freqs[i].count < freqs[j].count })
-	
+
 	// Start with the rarest trigram's postings
 	candidates := make([]uint32, freqs[0].count)
 	copy(candidates, idx.ngramIndex[freqs[0].hash])
-	
+
 	// Intersect with remaining trigrams (early exit if too few candidates)
 	for i := 1; i < len(freqs) && len(candidates) > maxCandidates; i++ {
 		candidates = intersectSorted(candidates, idx.ngramIndex[freqs[i].hash])
 	}
-	
+
 	// If intersection is too small (or empty), fall back to union of all trigrams
 	// This handles short queries, typos, and partial matches
 	if len(candidates) < maxCandidates/4 {
@@ -200,7 +150,7 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 			candidates = append(candidates, c)
 		}
 	}
-	
+
 	// Always include direct name/id substring matches (trigrams can miss short / odd tokens)
 	q := normalizeQuery(strings.TrimSpace(query))
 	seen := make(map[uint32]struct{}, len(candidates))

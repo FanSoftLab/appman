@@ -44,14 +44,6 @@ func (t *Table) Render() {
 		}
 	}
 
-	// Minimum readable widths
-	mins := []int{12, 10, 8, 16}
-	for i := 0; i < cols && i < len(mins); i++ {
-		if widths[i] < mins[i] {
-			widths[i] = mins[i]
-		}
-	}
-
 	writeRow := func(cells []string) {
 		parts := make([]string, 0, cols)
 		for i := 0; i < cols; i++ {
@@ -66,10 +58,14 @@ func (t *Table) Render() {
 				parts = append(parts, PadRight(cell, widths[i]))
 			}
 		}
-		fmt.Fprintln(t.out, strings.Join(parts, "  "))
+		fmt.Fprintln(t.out, strings.TrimRight("  "+strings.Join(parts, "  "), " "))
 	}
 
-	writeRow(t.headers)
+	headers := make([]string, cols)
+	for i, h := range t.headers {
+		headers[i] = Header(h)
+	}
+	writeRow(headers)
 
 	// Separator spans total width
 	total := 0
@@ -79,10 +75,7 @@ func (t *Table) Render() {
 			total += 2 // gap
 		}
 	}
-	if total < 60 {
-		total = 60
-	}
-	fmt.Fprintln(t.out, strings.Repeat("─", total))
+	fmt.Fprintln(t.out, "  "+Dim(strings.Repeat("─", total)))
 
 	for _, row := range t.rows {
 		writeRow(row)

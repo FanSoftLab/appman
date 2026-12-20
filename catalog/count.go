@@ -1,13 +1,12 @@
 package catalog
 
 import (
+	"appman/internal/indexcache"
+	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // CountOfficialApps returns the number of apps in the official index.min.json.
@@ -17,23 +16,7 @@ func CountOfficialApps(mirrorRoot string) int {
 	if mirrorRoot == "" {
 		return -1
 	}
-	url := mirrorRoot + "/index.min.json"
-	client := &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}
-	resp, err := client.Get(url)
-	if err != nil {
-		return -1
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return -1
-	}
-	// index is a JSON array of objects
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	data, err := indexcache.Fetch(context.Background(), mirrorRoot)
 	if err != nil {
 		return -1
 	}

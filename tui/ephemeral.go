@@ -22,15 +22,17 @@ func NoteEphemeralLines(n int) {
 }
 
 // ClearEphemeralOutput moves the cursor up and clears recorded ephemeral lines.
-func ClearEphemeralOutput() {
+// It returns how many lines it cleared.
+func ClearEphemeralOutput() int {
 	ephemeralMu.Lock()
 	n := ephemeralLines
 	ephemeralLines = 0
 	ephemeralMu.Unlock()
 	for i := 0; i < n; i++ {
 		// up one line, clear entire line, return to column 0
-		fmt.Print("[1A[2K")
+		fmt.Print("\033[1A\033[2K\r")
 	}
+	return n
 }
 
 // ResetEphemeralLines drops the counter without clearing the screen.

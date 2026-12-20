@@ -2,6 +2,7 @@
 package search
 
 import (
+	"appman/internal/sanitize"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -173,83 +175,54 @@ func printCategories(apps []types.AppmanIndex) error {
 		return strings.ToLower(names[i]) < strings.ToLower(names[j])
 	})
 
-	fmt.Printf("\n%s  Categories (%d)\n", tui.Blue("◆"), len(names))
-	fmt.Println(tui.Blue(strings.Repeat("─", 40)))
+	tui.Section("Categories", fmt.Sprint(len(names)))
+	tbl := tui.NewTable("CATEGORY", "APPS")
 	for _, n := range names {
-		fmt.Printf("  %-24s  %d app(s)\n", n, set[n])
+		tbl.AddRow(tui.Cyan(n), fmt.Sprint(set[n]))
 	}
-	fmt.Printf("\n%s  Filter:  %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman search -c <category>"))
+	tbl.Render()
+	fmt.Println()
+	tui.Hint("Filter:", "appman search -c <category>")
+	fmt.Println()
 	return nil
 }
 
 func fetchCatalog(mirror string) ([]types.AppmanIndex, error) {
-	targetURL := fmt.Sprintf("%s/%s", strings.TrimRight(mirror, "/"), "index.min.json")
-	logger.Debugf("Fetching %s", targetURL)
-
-	parsedURL, err := url.Parse(targetURL)
-	if err != nil {
-		return nil, fmt.Errorf("invalid URL: %w", err)
-	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return nil, fmt.Errorf("unsupported URL scheme: %s", parsedURL.Scheme)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-
-	resp, err := (&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch catalog index: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("catalog returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read catalog response: %w", err)
-	}
-
-	var apps []types.AppmanIndex
-	if err := json.Unmarshal(body, &apps); err != nil {
-		return nil, fmt.Errorf("parse catalog index: %w", err)
-	}
-	return apps, nil
+	return FetchCatalog(mirror)
 }
 
 // searchByName performs a non-interactive search by name (kept for backward compatibility)
 func searchByName(mirror string, apps []types.AppmanIndex, name string) error {
 	return RunSearchByName(mirror, apps, name)
 }
+
+// hintClient is shared by the hint lookups so they reuse connections.
+var hintClient = &http.Client{Timeout: 2500 * time.Millisecond}
+
+// fetchHint gets version and size for the app card. The catalog and GitHub
+// are asked at the same time; the catalog answer wins when both have one.
+func fetchHint(mirror string, app types.AppmanIndex) *releaseHint {
+	gh := make(chan *releaseHint, 1)
+	go func() { gh <- fetchGitHubReleaseHint(app) }()
+	if h := fetchReleaseHint(mirror, app.Name); h != nil {
+		return h
+	}
+	return <-gh
+}
+
 // fetchReleaseHint tries catalog core.json for latest tag + asset size (details only).
 func fetchReleaseHint(mirror, appName string) *releaseHint {
 	if mirror == "" || appName == "" {
 		return nil
 	}
 	base := strings.TrimRight(mirror, "/")
-	candidates := []string{
-		appName,
-		strings.ReplaceAll(appName, " ", "_"),
-		strings.ToLower(appName),
+	var candidates []string
+	for _, c := range []string{appName, strings.ReplaceAll(appName, " ", "_"), strings.ToLower(appName)} {
+		if !slices.Contains(candidates, c) {
+			candidates = append(candidates, c)
+		}
 	}
-	client := &http.Client{
-		Timeout: 2500 * time.Millisecond,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}
+	client := hintClient
 	for _, name := range candidates {
 		u := fmt.Sprintf("%s/%s/core.json", base, url.PathEscape(name))
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
@@ -308,6 +281,7 @@ func parseCoreJSONHint(body []byte) *releaseHint {
 		if err := json.Unmarshal(v, &rel); err != nil || rel.Tag == "" {
 			continue
 		}
+		sanitize.Struct(&rel)
 		assetName, size := "", ""
 		for _, a := range rel.Assets {
 			if a.Name == "" {
@@ -349,12 +323,7 @@ func fetchGitHubReleaseHint(app types.AppmanIndex) *releaseHint {
 		return nil
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
+	resp, err := hintClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			_ = resp.Body.Close()
@@ -376,6 +345,7 @@ func fetchGitHubReleaseHint(app types.AppmanIndex) *releaseHint {
 	if err := json.Unmarshal(body, &rel); err != nil {
 		return nil
 	}
+	sanitize.Struct(&rel)
 	var assetName, sizeStr string
 	for _, a := range rel.Assets {
 		lower := strings.ToLower(a.Name)

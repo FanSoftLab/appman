@@ -1,8 +1,9 @@
 package main
 
 import (
-	"encoding/json"
+	"appman/internal/sanitize"
 	stdctx "context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -136,7 +137,10 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if len(apps) == 0 {
-		fmt.Printf("\n%s  No AppImages installed yet.\n   Install one with:  %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman install <appname>"))
+		tui.Summary(tui.Cyan("ℹ"), "No AppImages installed yet.")
+		tui.Hint("Install:", "appman install <appname>")
+		tui.Hint("Browse:", "appman search")
+		fmt.Println()
 		return nil
 	}
 
@@ -145,12 +149,11 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 		return strings.ToLower(apps[i].Executable) < strings.ToLower(apps[j].Executable)
 	})
 
-	noColor := context.Bool("no-color")
+	if context.Bool("no-color") {
+		tui.DisableColor()
+	}
 	tbl := tui.NewTable(
-		pick(noColor, "NAME", tui.Blue("NAME")),
-		pick(noColor, "VERSION", tui.Blue("VERSION")),
-		pick(noColor, "SIZE", tui.Blue("SIZE")),
-		pick(noColor, "UPDATED", tui.Blue("UPDATED")),
+		"NAME", "VERSION", "SIZE", "UPDATED",
 	)
 	for _, app := range apps {
 		version := app.Version
@@ -161,18 +164,19 @@ func listAppImageCliContextWrapper(context *cli.Context) error {
 		if size == "" {
 			size = "—"
 		}
-		nameCol := app.Executable
-		verCol := version
-		if !noColor {
-			nameCol = tui.Yellow(app.Executable)
-			verCol = tui.Green(version)
-		}
-		tbl.AddRow(nameCol, verCol, size, helpers.FormatDisplayTime(app.UpdatedAt))
+		tbl.AddRow(
+			tui.Bold(sanitize.String(app.Executable)),
+			tui.Green(sanitize.String(version)),
+			tui.Dim(size),
+			tui.Dim(helpers.FormatDisplayTime(app.UpdatedAt)),
+		)
 	}
-	fmt.Printf("\n%s  Installed AppImages\n", tui.Blue("◆"))
-	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
+	tui.Section("Installed AppImages", tui.StripANSI(tui.Count(len(apps), "app")))
 	tbl.Render()
-	fmt.Printf("\n%s  %d app(s) installed\n\n", tui.Blue("ℹ"), len(apps))
+	fmt.Println()
+	tui.Hint("Update:", "appman upgrade")
+	tui.Hint("Details:", "appman info <appname>")
+	fmt.Println()
 	return nil
 }
 
@@ -196,9 +200,9 @@ func searchAppImagesCliContextWrapper(context *cli.Context) error {
 	category := context.String("category")
 	listCats := context.Bool("list-categories")
 	err = search.WithCliOptions(mirror, search.CliOptions{
-		Query:           name,
-		Category:        category,
-		ListCategories:  listCats,
+		Query:          name,
+		Category:       category,
+		ListCategories: listCats,
 	})
 
 	return err
@@ -273,7 +277,6 @@ func showConfig(configPath string) error {
 	fmt.Printf("  %-20s %v\n", "customicontheme", cfg.CustomIconTheme)
 	fmt.Printf("  %-20s %s\n", "integrate", cfg.Integrate)
 	fmt.Printf("  %-20s %q\n\n", "appimagesuffix", cfg.AppImageSuffix)
-
 
 	fmt.Printf("%s\n", tui.Yellow("GitHub"))
 	tokDisplay := cfg.GitHubToken
@@ -494,7 +497,8 @@ func performSelfUpdate(_ stdctx.Context, ex, _ string) error {
 func infoAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
 	if appName == "" {
-		fmt.Printf("%s  Cannot show info: app name is required.\n   Example: appman info firefox\n", tui.Red("✗"))
+		fmt.Printf("%s App name is required.\n", tui.Red("✗"))
+		tui.Hint("Example:", "appman info firefox")
 		return nil
 	}
 
@@ -522,8 +526,8 @@ func infoAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if app == nil {
-		fmt.Printf("%s  Cannot show info: %s is not installed.\n   Install with: %s\n",
-			tui.Red("✗"), tui.Yellow(appName), tui.Yellow("appman install "+appName))
+		fmt.Printf("%s %s is not installed.\n", tui.Red("✗"), tui.Bold(sanitize.String(appName)))
+		tui.Hint("Install:", "appman install "+sanitize.String(appName))
 		return nil
 	}
 
@@ -542,45 +546,56 @@ func infoAppImageCliContextWrapper(context *cli.Context) error {
 		sourceLabel = "unknown"
 	}
 
-	fmt.Printf("\n%s %s\n\n", tui.Blue("── AppImage Info ──"), tui.Yellow(app.Executable))
+	// Display copy: metadata comes from catalogs and GitHub, so clean it for the terminal.
+	shown := *app
+	sanitize.Struct(&shown)
+	app = &shown
 
-	fmt.Printf("%s\n", tui.Yellow("General"))
-	fmt.Printf("  %-16s %s\n", "Name", app.Executable)
-	fmt.Printf("  %-16s %s\n", "Version", orDash(app.Version))
-	fmt.Printf("  %-16s %s\n", "Size", orDash(app.Size))
-	fmt.Printf("  %-16s %s\n", "Installed", formatDate(app.InstalledAt))
-	fmt.Printf("  %-16s %s\n\n", "Updated", formatDate(app.UpdatedAt))
+	row := func(k, v string) {
+		fmt.Printf("  %s %s\n", tui.Dim(tui.PadRight(k, 14)), v)
+	}
 
-	fmt.Printf("%s\n", tui.Yellow("Location"))
-	fmt.Printf("  %-16s %s\n", "AppImage", orDash(app.Filepath))
-	fmt.Printf("  %-16s %s\n", "Icon", orDash(app.IconPath))
-	fmt.Printf("  %-16s %s\n\n", "Desktop file", orDash(app.DesktopFile))
+	tui.Section(app.Executable, orDash(app.Version))
 
-	fmt.Printf("%s\n", tui.Yellow("Source"))
-	fmt.Printf("  %-16s %s\n", "Type", sourceLabel)
+	fmt.Printf("%s\n", tui.Header("General"))
+	row("Version", tui.Green(orDash(app.Version)))
+	row("Size", orDash(app.Size))
+	row("Installed", formatDate(app.InstalledAt))
+	row("Updated", formatDate(app.UpdatedAt))
+
+	fmt.Printf("\n%s\n", tui.Header("Location"))
+	row("AppImage", orDash(app.Filepath))
+	row("Icon", orDash(app.IconPath))
+	row("Desktop file", orDash(app.DesktopFile))
+
+	fmt.Printf("\n%s\n", tui.Header("Source"))
+	row("Type", sourceLabel)
 	if app.Source.Meta.Slug != "" {
-		fmt.Printf("  %-16s %s\n", "Slug / URL", app.Source.Meta.Slug)
+		row("Slug / URL", tui.Cyan(app.Source.Meta.Slug))
 	}
 	if app.Source.Meta.URL != "" {
-		fmt.Printf("  %-16s %s\n", "URL", app.Source.Meta.URL)
+		row("URL", tui.Cyan(app.Source.Meta.URL))
 	}
 	if app.Source.Meta.CrawledOn != "" {
-		fmt.Printf("  %-16s %s\n", "Crawled", formatDate(app.Source.Meta.CrawledOn))
+		row("Crawled", formatDate(app.Source.Meta.CrawledOn))
 	}
-	fmt.Println()
 
 	if len(app.UpdateHistory) > 0 {
-		fmt.Printf("%s\n", tui.Yellow("Update history"))
-		// Show newest first
+		fmt.Printf("\n%s\n", tui.Header("Update history"))
+		// Newest first
 		for i := len(app.UpdateHistory) - 1; i >= 0; i-- {
 			entry := app.UpdateHistory[i]
-			fmt.Printf("  %-14s  %s  %s\n", orDash(entry.Version), formatDate(entry.UpdatedAt), orDash(entry.Size))
+			fmt.Printf("  %s %s  %s\n",
+				tui.PadRight(tui.Green(orDash(entry.Version)), 14),
+				tui.Dim(formatDate(entry.UpdatedAt)),
+				tui.Dim(orDash(entry.Size)))
 		}
-		fmt.Println()
 	}
 
-	fmt.Printf("%s  Update: %s\n", tui.Blue("ℹ"), tui.Yellow("appman update "+app.Executable))
-	fmt.Printf("%s  Remove: %s\n", tui.Blue("ℹ"), tui.Yellow("appman remove "+app.Executable))
+	fmt.Println()
+	tui.Hint("Update:", "appman update "+app.Executable)
+	tui.Hint("Remove:", "appman remove "+app.Executable)
+	fmt.Println()
 
 	return nil
 }
@@ -590,13 +605,6 @@ func orDash(s string) string {
 		return "—"
 	}
 	return s
-}
-
-func pick(noColor bool, plain, colored string) string {
-	if noColor {
-		return plain
-	}
-	return colored
 }
 
 func historyAppImageCliContextWrapper(context *cli.Context) error {
@@ -638,7 +646,7 @@ func historyAppImageCliContextWrapper(context *cli.Context) error {
 	}
 
 	if len(events) == 0 {
-		fmt.Printf("%s  No history yet — install or update an AppImage first.\n", tui.Blue("ℹ"))
+		tui.Summary(tui.Cyan("ℹ"), "No history yet. Install or update an AppImage first.")
 		return nil
 	}
 
@@ -646,15 +654,9 @@ func historyAppImageCliContextWrapper(context *cli.Context) error {
 	if appName != "" {
 		title = appName
 	}
-	fmt.Printf("\n%s %s\n\n", tui.Blue("── History ──"), tui.Yellow(title))
+	tui.Section("History", title)
 
-	tbl := tui.NewTable(
-		tui.Blue("DATE"),
-		tui.Blue("APP"),
-		tui.Blue("VERSION"),
-		tui.Blue("ACTION"),
-		tui.Blue("SIZE"),
-	)
+	tbl := tui.NewTable("DATE", "APP", "VERSION", "ACTION", "SIZE")
 	for _, e := range events {
 		action := e.Action
 		if action == "" {
@@ -668,17 +670,16 @@ func historyAppImageCliContextWrapper(context *cli.Context) error {
 			actionCol = tui.Yellow(action)
 		}
 		tbl.AddRow(
-			helpers.FormatDisplayTime(e.UpdatedAt),
-			tui.Yellow(e.App),
-			orDash(e.Version),
+			tui.Dim(helpers.FormatDisplayTime(e.UpdatedAt)),
+			tui.Bold(sanitize.String(e.App)),
+			tui.Green(sanitize.String(orDash(e.Version))),
 			actionCol,
-			orDash(e.Size),
+			tui.Dim(orDash(e.Size)),
 		)
 	}
 	tbl.Render()
 
-
-	fmt.Printf("\n%s  %d event(s)\n", tui.Blue("ℹ"), len(events))
+	fmt.Printf("\n  %s\n\n", tui.Dim(tui.StripANSI(tui.Count(len(events), "event"))))
 	return nil
 }
 
@@ -719,7 +720,6 @@ func repairAppImageCliContextWrapper(context *cli.Context) error {
 
 	return nil
 }
-
 
 // ── Export / Import ─────────────────────────────────────────
 
@@ -827,6 +827,7 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
+	sanitize.Struct(&manifest)
 	if len(manifest.Apps) == 0 {
 		fmt.Printf("\n%s  No apps in export file.\n\n", tui.Yellow("ℹ"))
 		return nil
@@ -963,7 +964,6 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 	return nil
 }
 
-
 // ── Catalog commands ─────────────────────────────────────────
 
 func catalogManagerFromConfig() (*catalog.Manager, error) {
@@ -994,71 +994,63 @@ func catalogListCli(c *cli.Context) error {
 		return err
 	}
 
-	fmt.Printf("\n%s  Application catalogs\n", tui.Blue("◆"))
-	fmt.Println(tui.Blue(strings.Repeat("─", 72)))
-	fmt.Printf("  %s  %s  %s  %s  %s  %s\n",
-		tui.Blue(padRight("SOURCE", 10)),
-		tui.Blue(padRight("PRI", 5)),
-		tui.Blue(padRight("ID", 14)),
-		tui.Blue(padRight("APPS", 6)),
-		tui.Blue(padRight("STATUS", 10)),
-		tui.Blue("ORIGIN"),
-	)
-	fmt.Println(tui.Blue(strings.Repeat("─", 72)))
+	// Show catalogs in search order: personal, remotes (list order), official.
+	rank := map[string]int{"personal": 0, "remote": 1, "official": 2}
+	sort.SliceStable(rows, func(i, j int) bool { return rank[rows[i].Source] < rank[rows[j].Source] })
+
+	tui.Section("Catalogs", "searched in priority order")
+	tbl := tui.NewTable("PRI", "ID", "TYPE", "APPS", "STATUS", "ORIGIN")
 
 	remotePri := 0
+	originW := tui.TermWidth() - 58
+	if originW < 24 {
+		originW = 24
+	}
 	for _, r := range rows {
-		st := tui.Red("disabled")
+		st := tui.Dim("○ off")
 		if r.Enabled {
-			st = tui.Green("enabled")
+			st = tui.Green("● on")
 		}
-		apps := "—"
+		apps := tui.Dim("—")
 		if r.Apps >= 0 {
-			apps = tui.Green(fmt.Sprintf("%d", r.Apps))
-		}
-		origin := r.Origin
-		if len(origin) > 36 {
-			origin = origin[:33] + "…"
+			apps = fmt.Sprintf("%d", r.Apps)
 		}
 		pri := "—"
-		src := r.Source
-		if r.Source == "remote" {
+		switch r.Source {
+		case "personal":
+			pri = "1"
+		case "remote":
 			remotePri++
-			pri = fmt.Sprintf("%d", remotePri)
-			src = tui.Yellow(r.Source)
-		} else if r.Source == "personal" {
-			pri = "0"
-			src = tui.Yellow(r.Source)
-		} else if r.Source == "official" {
+			pri = fmt.Sprintf("%d", remotePri+1)
+		case "official":
 			pri = "last"
-			src = tui.Blue(r.Source)
 		}
-		fmt.Printf("  %s  %s  %s  %s  %s  %s\n",
-			tui.PadRight(src, 10),
-			tui.PadRight(pri, 5),
-			tui.PadRight(r.ID, 14),
-			tui.PadRight(apps, 6),
-			tui.PadRight(st, 10),
-			origin,
+		id := tui.Bold(r.ID)
+		if !r.Enabled {
+			id = tui.Dim(r.ID)
+		}
+		tbl.AddRow(
+			tui.Dim(pri),
+			id,
+			r.Source,
+			apps,
+			st,
+			tui.Dim(tui.Truncate(r.Origin, originW)),
 		)
 	}
+	tbl.Render()
 
 	s, _ := m.Settings()
-	fmt.Println(tui.Blue(strings.Repeat("─", 72)))
 	if !s.AnyEnabled() {
-		fmt.Printf("%s  All catalogs are disabled — enable one to search/install.\n", tui.Yellow("!"))
+		tui.Summary(tui.Yellow("!"), "All catalogs are disabled. Enable one to search and install.")
 	}
-	fmt.Printf("%s  Priority: %s → %s → %s\n",
-		tui.Blue("ℹ"),
-		tui.Yellow("personal"),
-		tui.Yellow("remotes"),
-		tui.Yellow("official"),
-	)
-	fmt.Printf("   Manage:  %s\n", tui.Yellow("appman catalog enable|disable|add|remove|move|edit|personal"))
-	fmt.Printf("   Help:    %s\n\n", tui.Yellow("appman catalog --help"))
+	fmt.Println()
+	tui.Hint("Toggle:", "appman catalog enable|disable <id>")
+	tui.Hint("Add:", "appman catalog add <url>")
+	tui.Hint("More:", "appman catalog --help")
+	fmt.Println()
 	return nil
 }
-
 
 func catalogEnableCli(c *cli.Context) error {
 	target := c.Args().First()
@@ -1200,13 +1192,12 @@ func catalogPersonalShowCli(c *cli.Context) error {
 
 	verbose := c.Bool("verbose")
 
-	fmt.Printf("\n%s  Personal catalog  ·  %s\n",
-		tui.Blue("◆"), tui.Green(fmt.Sprintf("%d apps", len(doc.Apps))))
+	tui.Section("Personal catalog", tui.StripANSI(tui.Count(len(doc.Apps), "app")))
 
 	if len(doc.Apps) == 0 {
-		fmt.Println(tui.Blue(strings.Repeat("─", 56)))
-		fmt.Printf("%s  Empty — add with:\n", tui.Blue("ℹ"))
-		fmt.Printf("   %s\n\n", tui.Yellow("appman catalog personal add --slug owner/repo"))
+		fmt.Printf("  %s\n\n", tui.Dim("The catalog is empty."))
+		tui.Hint("Add:", "appman catalog personal add --slug owner/repo")
+		fmt.Println()
 		return nil
 	}
 
@@ -1219,7 +1210,6 @@ func catalogPersonalShowCli(c *cli.Context) error {
 
 	if verbose {
 		// Card-style: one app per block, easy to scan
-		fmt.Println(tui.Blue(strings.Repeat("─", 64)))
 		for i, e := range apps {
 			if i > 0 {
 				fmt.Println()
@@ -1228,69 +1218,40 @@ func catalogPersonalShowCli(c *cli.Context) error {
 			ver := personalEntryVersion(e)
 			src := personalEntrySourceShort(e)
 			fmt.Printf("  %s  %s  %s\n",
-				tui.Yellow(name),
+				tui.Bold(name),
 				tui.Green(ver),
-				tui.Blue(src),
+				tui.Dim(src),
 			)
 			if sum := catalog.TruncateSummary(e.Summary, 72); sum != "" {
-				fmt.Printf("  %s\n", sum)
+				fmt.Printf("    %s\n", sum)
 			}
 			if len(e.Categories) > 0 {
 				cats := strings.Join(e.Categories, " · ")
 				if len([]rune(cats)) > 56 {
 					cats = string([]rune(cats)[:55]) + "…"
 				}
-				fmt.Printf("  %s\n", tui.Blue(cats))
+				fmt.Printf("    %s\n", tui.Cyan(cats))
 			}
 		}
-		fmt.Println(tui.Blue(strings.Repeat("─", 64)))
-		fmt.Printf("%s  Refresh: %s\n\n", tui.Blue("ℹ"), tui.Yellow("appman catalog personal refresh"))
+		fmt.Println()
+		tui.Hint("Refresh:", "appman catalog personal refresh")
+		fmt.Println()
 		return nil
 	}
 
-	// Compact table
-	nameW, verW, srcW := 4, 7, 6
+	tbl := tui.NewTable("NAME", "VERSION", "SOURCE")
 	for _, e := range apps {
-		nameW = maxInt(nameW, displayWidth(personalEntryLabel(e)))
-		verW = maxInt(verW, displayWidth(personalEntryVersion(e)))
-		srcW = maxInt(srcW, displayWidth(personalEntrySourceShort(e)))
-	}
-	if nameW > 22 {
-		nameW = 22
-	}
-	if verW > 16 {
-		verW = 16
-	}
-	if srcW > 28 {
-		srcW = 28
-	}
-
-	sep := strings.Repeat("─", nameW+verW+srcW+8)
-	fmt.Println(tui.Blue(sep))
-	fmt.Printf("  %s  %s  %s\n",
-		tui.Blue(padRight("NAME", nameW)),
-		tui.Blue(padRight("VERSION", verW)),
-		tui.Blue("SOURCE"),
-	)
-	fmt.Println(tui.Blue(sep))
-
-	for _, e := range apps {
-		name := truncateRunes(personalEntryLabel(e), nameW)
-		ver := truncateRunes(personalEntryVersion(e), verW)
-		src := truncateRunes(personalEntrySourceShort(e), srcW)
-		fmt.Printf("  %s  %s  %s\n",
-			tui.Yellow(padRight(name, nameW)),
-			tui.Green(padRight(ver, verW)),
-			src,
+		tbl.AddRow(
+			tui.Bold(tui.Truncate(personalEntryLabel(e), 28)),
+			tui.Green(tui.Truncate(personalEntryVersion(e), 16)),
+			tui.Dim(tui.Truncate(personalEntrySourceShort(e), 36)),
 		)
 	}
-
-	fmt.Println(tui.Blue(sep))
-	fmt.Printf("%s  Details: %s   ·   Refresh: %s\n\n",
-		tui.Blue("ℹ"),
-		tui.Yellow("appman catalog personal list -v"),
-		tui.Yellow("appman catalog personal refresh"),
-	)
+	tbl.Render()
+	fmt.Println()
+	tui.Hint("Details:", "appman catalog personal list -v")
+	tui.Hint("Refresh:", "appman catalog personal refresh")
+	fmt.Println()
 	return nil
 }
 
@@ -1325,36 +1286,6 @@ func personalEntrySourceShort(e catalog.Entry) string {
 	return "—"
 }
 
-func padRight(s string, width int) string {
-	w := displayWidth(s)
-	if w >= width {
-		return s
-	}
-	return s + strings.Repeat(" ", width-w)
-}
-
-func displayWidth(s string) int {
-	return len([]rune(s))
-}
-
-func truncateRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	if max <= 1 {
-		return string(r[:max])
-	}
-	return string(r[:max-1]) + "…"
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 func catalogPersonalRefreshCli(c *cli.Context) error {
 	m, err := catalogManagerFromConfig()
 	if err != nil {
@@ -1367,32 +1298,32 @@ func catalogPersonalRefreshCli(c *cli.Context) error {
 		fmt.Printf("%s  Using GitHub token from environment\n", tui.Green("✓"))
 	}
 
-	fmt.Printf("%s  Refreshing personal catalog from GitHub…\n", tui.Blue("◆"))
-	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
+	tui.Section("Refreshing personal catalog", "from GitHub")
 
 	updated, skipped, failed, _ := catalog.RefreshPersonalFromGitHub(stdctx.Background(), m.Paths, func(ev catalog.RefreshEvent) {
+		sanitize.Struct(&ev)
 		switch ev.Status {
 		case "updated":
-			fmt.Printf("  %s  %-18s  %s\n", tui.Green("✓"), tui.Yellow(ev.Name), tui.Green(ev.Version))
+			fmt.Printf("  %s %s  %s\n", tui.Green("✓"), tui.PadRight(tui.Bold(ev.Name), 20), tui.Green(ev.Version))
 			if ev.Summary != "" {
-				fmt.Printf("      %s\n", ev.Summary)
+				fmt.Printf("    %s\n", tui.Dim(ev.Summary))
 			}
 		case "unchanged":
-			fmt.Printf("  %s  %-18s  %s  (no changes)\n", tui.Blue("·"), tui.Yellow(ev.Name), ev.Version)
+			fmt.Printf("  %s %s  %s\n", tui.Dim("·"), tui.PadRight(ev.Name, 20), tui.Dim(ev.Version+"  no changes"))
 		case "skipped":
-			fmt.Printf("  %s  %-18s  skipped (%s)\n", tui.Blue("·"), tui.Yellow(ev.Name), ev.Error)
+			fmt.Printf("  %s %s  %s\n", tui.Dim("·"), tui.PadRight(ev.Name, 20), tui.Dim("skipped: "+ev.Error))
 		case "failed":
-			fmt.Printf("  %s  %-18s  %s\n", tui.Red("✗"), tui.Yellow(ev.Name), tui.Red(ev.Error))
+			fmt.Printf("  %s %s  %s\n", tui.Red("✗"), tui.PadRight(tui.Bold(ev.Name), 20), tui.Red(ev.Error))
 		}
 	})
 
-	fmt.Println(tui.Blue(strings.Repeat("─", 64)))
-	fmt.Printf("%s  Done: %s updated · %s unchanged/skipped · %s failed\n\n",
-		tui.Green("✓"),
-		tui.Green(fmt.Sprintf("%d", updated)),
-		tui.Blue(fmt.Sprintf("%d", skipped)),
-		tui.Red(fmt.Sprintf("%d", failed)),
-	)
+	icon := tui.Green("✓")
+	if failed > 0 {
+		icon = tui.Yellow("!")
+	}
+	tui.Summary(icon, fmt.Sprintf("%s updated · %s unchanged or skipped · %s",
+		tui.Bold(fmt.Sprint(updated)), tui.Bold(fmt.Sprint(skipped)), tui.Failed(failed)))
+	fmt.Println()
 	return nil
 }
 
@@ -1447,7 +1378,6 @@ func catalogPersonalAddCli(c *cli.Context) error {
 		tui.Green("✓"), tui.Yellow(entry.Executable), tui.Blue(entry.Source.Slug))
 	return nil
 }
-
 
 func catalogPersonalRemoveCli(c *cli.Context) error {
 	name := c.Args().First()
@@ -1557,7 +1487,6 @@ func entryFromInstalled(name string) (catalog.Entry, error) {
 	return catalog.Entry{}, fmt.Errorf("%s is not installed — install it first", name)
 }
 
-
 func catalogEditRemoteCli(c *cli.Context) error {
 	id := c.Args().First()
 	if id == "" {
@@ -1660,8 +1589,6 @@ func catalogPersonalEditCli(c *cli.Context) error {
 	return nil
 }
 
-
-
 func catalogTargetArg(c *cli.Context, defaultPersonal bool) string {
 	// last arg if looks like catalog id, else personal
 	args := c.Args().Slice()
@@ -1696,15 +1623,18 @@ func catalogAppsListCli(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\n%s  Catalog %s — %d app(s)\n", tui.Blue("◆"), tui.Yellow(id), len(doc.Apps))
-	fmt.Println(tui.Blue(strings.Repeat("─", 56)))
+	tui.Section("Catalog "+id, tui.StripANSI(tui.Count(len(doc.Apps), "app")))
 	if len(doc.Apps) == 0 {
-		fmt.Printf("%s  Empty. Add: appman catalog apps add --slug owner/repo\n\n", tui.Blue("ℹ"))
+		fmt.Printf("  %s\n\n", tui.Dim("The catalog is empty."))
+		tui.Hint("Add:", "appman catalog apps add --slug owner/repo")
+		fmt.Println()
 		return nil
 	}
+	tbl := tui.NewTable("NAME", "SOURCE")
 	for _, e := range doc.Apps {
-		fmt.Printf("  %-20s  github:%s\n", e.Executable, e.Source.Slug)
+		tbl.AddRow(tui.Bold(e.Executable), tui.Dim("github:"+e.Source.Slug))
 	}
+	tbl.Render()
 	fmt.Println()
 	return nil
 }
@@ -1830,8 +1760,6 @@ func entryPatchFromCLI(c *cli.Context) catalog.EntryPatch {
 	}
 	return p
 }
-
-
 
 // normalizeConfigKey lowercases and strips _/- so AppImageSuffix / appimage_suffix match.
 func normalizeConfigKey(key string) string {

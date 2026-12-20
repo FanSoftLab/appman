@@ -17,23 +17,37 @@ var (
 	Red    = color.New(color.FgRed).SprintFunc()
 )
 
-// StripANSI removes CSI/ESC sequences so width can be measured on plain text.
+// StripANSI removes ANSI escape sequences so width can be measured on plain text.
+// It handles CSI sequences (ESC [ params final), which is what color codes use,
+// and two-byte escapes (ESC + one char).
 func StripANSI(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
-	inEsc := false
+	const (
+		text = iota
+		esc  // after ESC
+		csi  // inside ESC [ ...
+	)
+	state := text
 	for _, r := range s {
-		if inEsc {
-			if r >= 0x40 && r <= 0x7E {
-				inEsc = false
+		switch state {
+		case esc:
+			if r == '[' {
+				state = csi
+			} else {
+				state = text
 			}
-			continue
+		case csi:
+			if r >= 0x40 && r <= 0x7E {
+				state = text
+			}
+		default:
+			if r == 0x1b {
+				state = esc
+				continue
+			}
+			b.WriteRune(r)
 		}
-		if r == 0x1b {
-			inEsc = true
-			continue
-		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
