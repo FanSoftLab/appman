@@ -37,5 +37,5 @@
 
 - [Upstream Zap](https://github.com/srevinsaju/zap)
 - [AppImage Specification](https://docs.appimage.org/)
-- [GitHub Releases](https://github.com/nikolya/appman/releases)
-- [Issue Tracker](https://github.com/nikolya/appman/issues)
+- [GitHub Releases](https://github.com/FanSoftLab/appman/releases)
+- [Issue Tracker](https://github.com/FanSoftLab/appman/issues)

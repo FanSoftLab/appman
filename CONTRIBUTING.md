@@ -19,7 +19,7 @@ Thank you for your interest in contributing to Appman! This guide will help you 
 
 ```bash
 # Clone the repository
-git clone https://github.com/nikolya/appman.git
+git clone https://github.com/FanSoftLab/appman.git
 cd appman
 
 # Build from source

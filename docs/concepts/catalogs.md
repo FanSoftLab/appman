@@ -155,4 +155,4 @@ appman install --from ./app.AppImage
 - [Manage Catalogs](../tasks/manage-catalogs.md) — Enable/disable, add, remove, prioritize
 - [Personal Catalog](../tasks/personal-catalog.md) — Your curated app list
 - [Search Catalog](../tasks/search-catalog.md) — Find apps across catalogs
-- [Catalog Format](../reference/catalog-format.md) — JSON schema reference
+- [Catalog Format](../catalog-format.md) — JSON schema reference

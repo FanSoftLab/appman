@@ -127,4 +127,4 @@ Confirms catalogs appear with correct status, priority, and origin.
 ## Related
 - [Personal Catalog](personal-catalog.md) — Manage your curated app list
 - [Search Catalog](search-catalog.md) — Find apps across catalogs
-- [Catalog Format](../reference/catalog-format.md) — JSON schema reference
+- [Catalog Format](../catalog-format.md) — JSON schema reference

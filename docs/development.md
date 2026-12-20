@@ -13,7 +13,7 @@
 
 ```bash
 # Clone and build
-git clone https://github.com/nikolya/appman.git
+git clone https://github.com/FanSoftLab/appman.git
 cd appman
 make build
 

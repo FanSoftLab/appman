@@ -73,6 +73,6 @@ appman --help
 ```
 
 ## Related
-- [CHANGELOG](../CHANGELOG.md) — Version history and release notes
+- [CHANGELOG](../../CHANGELOG.md) — Version history and release notes
 - [Release Process](../contributing/release-process.md) — How to cut a release
 - [Export/Import](../tasks/export-import.md) — Version pinning in manifests

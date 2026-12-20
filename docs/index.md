@@ -29,9 +29,9 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 ### Reference
 - [Commands](reference/commands.md) — All commands and flags
 - [Configuration](reference/configuration.md) — Config keys and environment variables
-- [Catalog Format](reference/catalog-format.md) — JSON schemas
-- [Export Format](reference/export-format.md) — Export/import manifest
-- [UI Style](reference/ui-style.md) — Terminal output conventions
+- [Catalog Format](catalog-format.md) — JSON schemas
+- [Export Format](export-format.md) — Export/import manifest
+- [UI Style](ui-style.md) — Terminal output conventions
 
 ### Troubleshooting
 - [Common Issues](troubleshooting/common-issues.md) — Symptoms, causes, fixes
@@ -46,8 +46,8 @@ Appman is a command-line package manager for AppImages on Linux. It installs, up
 ## External Resources
 - [Upstream Zap](https://github.com/srevinsaju/zap)
 - [AppImage Specification](https://docs.appimage.org/)
-- [GitHub Releases](https://github.com/nikolya/appman/releases)
-- [Issue Tracker](https://github.com/nikolya/appman/issues)
+- [GitHub Releases](https://github.com/FanSoftLab/appman/releases)
+- [Issue Tracker](https://github.com/FanSoftLab/appman/issues)
 
 ## License
 MIT License — see [LICENSE](../LICENSE).

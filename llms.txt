@@ -1,7 +1,7 @@
 # Appman - AppImage Package Manager
 
 > **Project:** Appman (appman)
-> **Repository:** https://github.com/nikolya/appman
+> **Repository:** https://github.com/FanSoftLab/appman
 > **Language:** Go (1.23+)
 > **License:** MIT
 
@@ -22,17 +22,17 @@ Appman is a delightful command-line package manager for AppImages on Linux. It s
 
 ```bash
 # Automated (system-wide)
-curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | sudo bash -s -- --prefix /usr/local
 
 # Automated (local)
-curl https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | bash
 
 # Manual binary
-wget https://github.com/nikolya/appman/releases/download/continuous/appman-amd64 -O ~/.local/bin/appman
+wget https://github.com/FanSoftLab/appman/releases/latest/download/appman-linux-amd64 -O ~/.local/bin/appman
 chmod +x ~/.local/bin/appman
 
 # From source
-go install github.com/nikolya/appman@latest
+git clone https://github.com/FanSoftLab/appman.git && cd appman && go build -o appman .
 ```
 
 ## Commands
@@ -163,8 +163,8 @@ golangci-lint run
 
 ## Links
 
-- Repository: https://github.com/nikolya/appman
-- Issues: https://github.com/nikolya/appman/issues
-- Releases: https://github.com/nikolya/appman/releases
+- Repository: https://github.com/FanSoftLab/appman
+- Issues: https://github.com/FanSoftLab/appman/issues
+- Releases: https://github.com/FanSoftLab/appman/releases
 - AppImage Catalog: https://appimage.github.io
 - Appman Catalog API: https://g.srev.in/get-appimage

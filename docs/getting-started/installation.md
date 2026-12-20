@@ -6,14 +6,16 @@
 Installs to `~/.local/bin` (ensure it is on your `PATH`).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | bash
 ```
+
+Without `--from`, the script downloads the latest release for your CPU from GitHub.
 
 ### System-Wide Install
 Installs to `/usr/local/bin` (requires write access).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | sudo bash -s -- --prefix /usr/local
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | sudo bash -s -- --prefix /usr/local
 ```
 
 ### Options
@@ -21,15 +23,15 @@ Pass options after `-s --`:
 
 ```bash
 # Install specific binary from URL or path
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- --from https://github.com/nikolya/appman/releases/download/continuous/appman-amd64
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | bash -s -- --from https://github.com/FanSoftLab/appman/releases/latest/download/appman-linux-amd64
 
 # Non-interactive (no prompts)
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | bash -s -- -y
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh | bash -s -- -y
 ```
 
 > **Security:** Always review scripts before piping to a shell. Download first:
 > ```bash
-> curl -fsSL -o /tmp/appman-install.sh https://raw.githubusercontent.com/nikolya/appman/main/install.sh
+> curl -fsSL -o /tmp/appman-install.sh https://raw.githubusercontent.com/FanSoftLab/appman/master/install.sh
 > less /tmp/appman-install.sh
 > bash /tmp/appman-install.sh
 > ```
@@ -38,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/install.sh | ba
 
 ### System-Wide (requires sudo)
 ```bash
-sudo wget https://github.com/nikolya/appman/releases/download/continuous/appman-amd64 -O /usr/local/bin/appman
+sudo wget https://github.com/FanSoftLab/appman/releases/latest/download/appman-linux-amd64 -O /usr/local/bin/appman
 sudo chmod +x /usr/local/bin/appman
 appman --help
 ```
@@ -46,22 +48,21 @@ appman --help
 ### Local (requires `~/.local/bin` on PATH)
 ```bash
 mkdir -p ~/.local/bin
-wget https://github.com/nikolya/appman/releases/download/continuous/appman-amd64 -O ~/.local/bin/appman
+wget https://github.com/FanSoftLab/appman/releases/latest/download/appman-linux-amd64 -O ~/.local/bin/appman
 chmod +x ~/.local/bin/appman
 appman --help
 ```
 
-> **Note:** Replace `amd64` with your architecture. Supported: `amd64`, `arm64`, `386`, `arm`. See [releases](https://github.com/nikolya/appman/releases/tag/v2-continuous).
+> **Note:** [Releases](https://github.com/FanSoftLab/appman/releases) contain a binary for Linux x86_64 only. For other architectures, build from source.
 
 ## From Source
 
 ### Prerequisites
-- Go 1.22+
-- GCC (for CGO dependencies)
+- Go 1.26+
 
 ### Build
 ```bash
-git clone https://github.com/nikolya/appman.git
+git clone https://github.com/FanSoftLab/appman.git
 cd appman
 go build -o appman .
 ./appman --help
@@ -76,17 +77,17 @@ make install
 
 ### Remove Binary Only
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/uninstall.sh | bash
 ```
 
 ### Also Remove Configuration
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-config
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/uninstall.sh | bash -s -- -y --purge-config
 ```
 
 ### Full Purge (config + AppImage data)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nikolya/appman/main/uninstall.sh | bash -s -- -y --purge-all
+curl -fsSL https://raw.githubusercontent.com/FanSoftLab/appman/master/uninstall.sh | bash -s -- -y --purge-all
 ```
 
 ## Verify Installation

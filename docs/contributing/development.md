@@ -13,7 +13,7 @@
 
 ```bash
 # Clone and build
-git clone https://github.com/nikolya/appman.git
+git clone https://github.com/FanSoftLab/appman.git
 cd appman
 make build
 
@@ -331,4 +331,4 @@ chmod +x ~/.local/share/appman/v2/app/app.AppImage
 
 ## UI style
 
-When changing CLI/TUI output, follow [ui-style.md](ui-style.md).
+When changing CLI/TUI output, follow [ui-style.md](../ui-style.md).

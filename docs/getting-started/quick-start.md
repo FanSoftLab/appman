@@ -58,10 +58,10 @@ Shows name, version, size, and last updated date.
 - Desktop entry appears in application menu (if integrated)
 
 ## Next Steps
-- [Search Catalog](search-catalog.md) — Find more applications
-- [Update All Apps](update-appimages.md#upgrade-all-apps) — Bulk update
-- [Export/Import](export-import.md) — Backup your installed apps
-- [Daemon Setup](daemon-setup.md) — Enable automatic updates
+- [Search Catalog](../tasks/search-catalog.md) — Find more applications
+- [Update All Apps](../tasks/update-appimages.md#upgrade-all-apps) — Bulk update
+- [Export/Import](../tasks/export-import.md) — Backup your installed apps
+- [Daemon Setup](../tasks/daemon-setup.md) — Enable automatic updates
 
 ## Troubleshooting
 - **AppImage won't run** — Check FUSE: `fusermount -V`
