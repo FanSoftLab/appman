@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.2.1] - 2026-12-23
+
 ### Changed
 - `xdg-desktop-menu` is no longer necessary: appman writes the menu entry itself
 
