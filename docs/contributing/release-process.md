@@ -8,25 +8,26 @@ Appman follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`) 
 ### 1. Update CHANGELOG.md
 Add release notes for the new version under `## [vX.Y.Z] - YYYY-MM-DD`.
 
-### 2. Tag Release
+### 2. Check the release
 ```bash
-git tag v0.X.Y
-git push origin v0.X.Y
+go test -race ./...
+goreleaser release --snapshot --clean   # builds everything, publishes nothing
 ```
 
-### 3. GitHub Actions Build
-Pushing the tag triggers the release workflow (`.github/workflows/go.yml`):
-- Tests on Ubuntu (amd64, arm64)
-- Lint with golangci-lint
-- Multi-arch binary build
-- Binaries attached to GitHub Release automatically
+Files are in `.goreleaser/dist/`. The run stops when `THIRD_PARTY_LICENSES.txt` is out of date: run `make licenses`.
 
-### 4. Manual Release (Alternative)
+### 3. Tag and publish
+Commit everything first, then set `GITHUB_TOKEN`:
 ```bash
-make release
-# Binaries in dist/
-# Upload to GitHub Releases manually
+git tag -a vX.Y.Z -m vX.Y.Z
+git push origin master vX.Y.Z
+goreleaser release --clean
 ```
+
+GoReleaser uploads `appman-linux-amd64`, `appman-linux-arm64`, `LICENSE`, `THIRD_PARTY_LICENSES.txt` and `checksums.txt`.
+
+### 4. Build without GoReleaser
+`make release` writes the same binaries to `dist/`. It also clears the Go build cache.
 
 ## Build Metadata
 Version embedded at build time via `-ldflags`:
@@ -57,9 +58,7 @@ go build -ldflags="-s -w \
 ./build.sh -v v0.3.0
 
 # Cross-compile
-./build.sh --os linux --arch arm64
-./build.sh --os darwin --arch arm64
-./build.sh --os windows --arch amd64
+./build.sh --arch arm64
 ```
 
 Uses `Dockerfile.build` with multi-stage build.

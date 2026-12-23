@@ -119,7 +119,7 @@ go tool cover -html=coverage.out
 ├── logging/             # Centralized logging
 ├── tui/                 # Terminal UI utilities
 ├── exceptions/          # Sentinel errors
-└── assets/              # Static assets (logo, demo GIF)
+└── assets/              # Static assets (logo, screenshots)
 ```
 
 ## Key Packages

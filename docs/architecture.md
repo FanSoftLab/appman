@@ -111,7 +111,7 @@ Runs periodic update checks via systemd user timer.
 - **assets.go** - Asset selection logic
 
 ### logging
-- **init.go** - Centralized logger (withmandala/go-log)
+- **init.go** - Centralized logger
 
 ### tui
 - **table.go** - Table rendering
@@ -190,7 +190,6 @@ main.go (urfave/cli) → Command Handler (cli.go)
 | `appimage-update` | zsync delta updates |
 | `beeep` | Desktop notifications |
 | `progressbar/v3` | Download progress |
-| `go-log` | Structured logging |
 | `xdg` | XDG directory spec |
 | `ini.v1` | Config file parsing (legacy) |
 

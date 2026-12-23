@@ -53,7 +53,7 @@ chmod +x ~/.local/bin/appman
 appman --help
 ```
 
-> **Note:** [Releases](https://github.com/FanSoftLab/appman/releases) contain a binary for Linux x86_64 only. For other architectures, build from source.
+> **Note:** [Releases](https://github.com/FanSoftLab/appman/releases) contain binaries for Linux x86_64 (`amd64`) and ARM64 (`arm64`). For other architectures, build from source.
 
 ## From Source
 

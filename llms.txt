@@ -102,10 +102,10 @@ Key settings:
 - `config` - Configuration loading, defaults, interactive setup
 - `daemon` - Background service (appmand) with hourly update checks
 - `index` - Release metadata: Appman catalog (JSON), GitHub API
-- `search` - Fuzzy search UI (go-fuzzyfinder)
+- `search` - Fuzzy search UI
 - `types` - Shared data structures (Options, InstallOptions, AppmanReleases, etc.)
 - `internal/helpers` - Utilities: surveys, file ops, arch filtering, network checks
-- `logging` - Centralized logger (withmandala/go-log)
+- `logging` - Centralized logger
 - `tui` - Color output, help templates
 - `exceptions` - Sentinel errors
 
@@ -155,10 +155,8 @@ golangci-lint run
 | survey/v2 | Interactive prompts |
 | go-github/v31 | GitHub API |
 | appimage-update | Delta updates (zsync) |
-| go-fuzzyfinder | Fuzzy search UI |
 | fatih/color | Terminal colors |
 | adrg/xdg | XDG directory paths |
-| withmandala/go-log | Structured logging |
 | gopkg.in/ini.v1 | INI config parsing |
 
 ## Links

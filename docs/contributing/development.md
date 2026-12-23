@@ -41,7 +41,7 @@ make install
 | `lint` | Run golangci-lint |
 | `install` | Install to `~/.local/bin` |
 | `clean` | Remove build artifacts |
-| `release` | Build multi-arch binaries (linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64) |
+| `release` | Build Linux binaries (linux/amd64, linux/arm64) |
 | `version` | Show version info |
 | `deps` | Download and tidy dependencies |
 | `verify` | Verify dependencies |
@@ -241,9 +241,7 @@ make release
 ./build.sh -v v0.3.0
 
 # Cross-compile
-./build.sh --os linux --arch arm64
-./build.sh --os darwin --arch arm64
-./build.sh --os windows --arch amd64
+./build.sh --arch arm64
 ```
 
 Uses `Dockerfile.build` with multi-stage build.
@@ -260,7 +258,6 @@ Key dependencies (see `go.mod`):
 | `appimage-update` | zsync delta updates |
 | `beeep` | Desktop notifications |
 | `progressbar/v3` | Download progress |
-| `go-log` | Structured logging |
 | `xdg` | XDG directories |
 
 Update dependencies:
