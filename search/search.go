@@ -83,7 +83,8 @@ type EngineOptions struct {
 // DefaultEngineOptions returns default engine options.
 func DefaultEngineOptions() EngineOptions {
 	return EngineOptions{
-		CacheMode:      engine.CacheModeFile,
+		// Building the index takes a few milliseconds, less than reading it back.
+		CacheMode:      engine.CacheModeDisabled,
 		MaxCandidates:  1000,
 		EnableFuzzy:    false, // strict text match — list shrinks to real hits
 		ScoringWeights: nil,   // use defaults
@@ -421,8 +422,8 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 			}
 			footer += "   " + k
 		}
+		// No newline after the last row: it would scroll the header off the screen.
 		b.WriteString(tui.Truncate(footer, width-1))
-		b.WriteString(nl)
 
 		fmt.Print(b.String())
 	}
@@ -954,7 +955,11 @@ func promptInstallIfWanted(mirror string, app types.AppmanIndex) error {
 
 // getInstalledExecutables returns a set of installed app executable names (lowercase).
 func getInstalledExecutables() map[string]struct{} {
-	cfg, err := config.NewAppmanDefaultConfig()
+	cfgPath, err := config.GetPath()
+	if err != nil {
+		return make(map[string]struct{})
+	}
+	cfg, err := config.NewAppmanConfig(cfgPath)
 	if err != nil {
 		return make(map[string]struct{})
 	}

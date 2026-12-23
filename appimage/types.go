@@ -5,6 +5,7 @@
 package appimage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -14,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gabriel-vasile/mimetype"
 
@@ -246,76 +248,86 @@ func (appimage *AppImage) createIconSymlink(targetIconPath, targetXdgIconPath st
 // Extract extracts a file from the AppImage using the appimage-extract command.
 // Returns the path to the extracted file, or empty string on failure.
 func (appimage AppImage) Extract(dir, relPath string) string {
+	return appimage.extract(dir, relPath, 0)
+}
+
+const (
+	// extractTimeout stops an AppImage that ignores --appimage-extract and
+	// starts its normal program instead.
+	extractTimeout  = 2 * time.Minute
+	maxExtractLinks = 8
+)
+
+func (appimage AppImage) extract(dir, relPath string, depth int) string {
 	logger.Debugf("Trying to extract %s", relPath)
 
-	// Validate Filepath to prevent command injection (G204)
+	if depth > maxExtractLinks {
+		logger.Warnf("Too many symlinks while extracting %s", relPath)
+		return ""
+	}
 	if appimage.Filepath == "" {
 		logger.Debug("AppImage filepath is empty")
 		return ""
 	}
-	// Ensure the filepath is an absolute path and exists
 	absPath, err := filepath.Abs(appimage.Filepath)
 	if err != nil {
 		logger.Debugf("Invalid AppImage filepath: %s", err)
 		return ""
 	}
 
-	if _, err := os.Stat(absPath); os.IsNotExist(err) {
-		logger.Debugf("AppImage file does not exist: %s", absPath)
-		return ""
-	}
+	// A symlink inside the image can name any path: "../../etc/passwd" must
+	// stay below squashfs-root.
+	relPath = strings.TrimPrefix(path.Clean("/"+relPath), "/")
 
-	// absPath is validated above (absolute path + existence check) - G204 false positive
-	cmd := exec.Command(absPath, "--appimage-extract", relPath) //nolint:gosec // G204: absPath is validated as absolute path and existence checked
+	ctx, cancel := context.WithTimeout(context.Background(), extractTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, absPath, "--appimage-extract", relPath) //nolint:gosec // G204: running the installed AppImage is the purpose
 	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
 
-	err = cmd.Run()
-	output, _ := cmd.Output()
+	output, err := cmd.CombinedOutput()
 	logger.Debug(string(output))
-
 	if err != nil {
 		logger.Debugf("%s --appimage-extract %s failed with %s.", appimage.Filepath, relPath, err)
 		return ""
 	}
 
-	dirIcon := path.Join(dir, "squashfs-root", relPath)
-
-	paths, err := filepath.Glob(dirIcon)
+	root := filepath.Join(dir, "squashfs-root")
+	paths, err := filepath.Glob(filepath.Join(root, relPath))
 	if err != nil {
 		logger.Debugf("filepath.Glob failed: %v", err)
 		return ""
 	}
-
 	if len(paths) == 0 {
 		logger.Warnf("could not find any file matching pattern %s", relPath)
 		return ""
 	}
 
-	dirIcon = paths[0]
-
-	fileInfo, err := os.Lstat(dirIcon)
-	if os.IsNotExist(err) {
-		logger.Debugf("Attempt to extract %s was successful, but no target extracted file", relPath)
-		return ""
-	}
-
-	if fileInfo.Mode()&os.ModeSymlink == 0 {
-		return dirIcon
-	}
-
-	link := fileInfo.Name()
-
-	k, err := os.Readlink(dirIcon)
+	found := paths[0]
+	fileInfo, err := os.Lstat(found)
 	if err != nil {
+		logger.Debugf("Extracted file is not available: %s", err)
 		return ""
 	}
 
-	parts := strings.Split(k, "squashfs-root/")
-	relPathSymlink := parts[len(parts)-1]
+	if fileInfo.Mode()&os.ModeSymlink != 0 {
+		link, err := os.Readlink(found)
+		if err != nil {
+			return ""
+		}
+		parts := strings.Split(link, "squashfs-root/")
+		logger.Debugf("%s is a symlink to %s, resolving it.", found, link)
+		return appimage.extract(dir, parts[len(parts)-1], depth+1)
+	}
 
-	logger.Debugf("%s is a symlink to %s, resolving it.", k, link)
+	// A parent directory can be a symlink out of the image as well.
+	resolved, err := filepath.EvalSymlinks(found)
+	if err != nil || !helpers.IsWithin(root, resolved) || !fileInfo.Mode().IsRegular() {
+		logger.Warnf("Ignored %s: not a regular file inside the AppImage", relPath)
+		return ""
+	}
 
-	return appimage.Extract(dir, relPathSymlink)
+	return found
 }
 
 // ExtractDesktopFile extracts the .desktop file from the AppImage.
@@ -350,9 +362,25 @@ func (appimage AppImage) ExtractDesktopFile() ([]byte, error) {
 	return data, nil
 }
 
+// desktopExec quotes a program path for the Exec key when it needs quotes.
+func desktopExec(p string) string {
+	p = strings.ReplaceAll(p, "%", "%%")
+	if !strings.ContainsAny(p, " \t\"'\\><~|&;$*?#()`") {
+		return p
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`).Replace(p) + `"`
+}
+
 // ProcessDesktopFile extracts the desktop file, adds appimage
 // specific keys, and updates them.
 func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
+	// These cases need neither xdg-utils nor a .desktop file in the AppImage.
+	if cfg.Integrate == config.IntegrateNever || (appimage.skipIntegratePrompt && !appimage.forceIntegrate) {
+		appimage.Integrated = false
+		appimage.DesktopFile = ""
+		return nil
+	}
+
 	// check if dependencies are present
 	if !commandExists("xdg-desktop-menu") {
 		return fmt.Errorf("could not find 'xdg-desktop-menu' on your system. Please refer to https://command-not-found.com/xdg-desktop-menu for more information")
@@ -377,24 +405,16 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 
 	desktopEntry := desktopFile.Section("Desktop Entry")
 
-	// the appimage has explicitly requested not to be integrated
-	if desktopEntry.Key("X-AppImage-Integrate").String() == "true" {
-		return nil
-	}
-
-	if cfg.Integrate == config.IntegrateNever {
-		// user has configured not to integrate newly installed appimages
+	// "false" means that the AppImage asks not to be integrated.
+	if !appimage.forceIntegrate && strings.EqualFold(desktopEntry.Key("X-AppImage-Integrate").String(), "false") {
 		appimage.Integrated = false
+		appimage.DesktopFile = ""
 		return nil
 	}
 
 	// Explicit override from Install/Update (bulk update / silent mode)
 	if appimage.forceIntegrate {
 		// proceed to integrate
-	} else if appimage.skipIntegratePrompt {
-		appimage.Integrated = false
-		appimage.DesktopFile = ""
-		return nil
 	} else if cfg.Integrate == config.IntegrateAsk {
 		// Only auto-continue when still integrated AND the .desktop file is present.
 		// If the user deleted the .desktop, treat that as opt-out — never recreate it.
@@ -432,7 +452,7 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	appImageIcon := desktopEntry.Key("Icon").String()
 	desktopEntry.Key("X-Appman-Id").SetValue(appimage.Executable)
 
-	if cfg.CustomIconTheme {
+	if cfg.CustomIconTheme || appimage.IconPath == "" {
 		desktopEntry.Key("Icon").SetValue(appImageIcon)
 	} else {
 		desktopEntry.Key("Icon").SetValue(appimage.IconPath)
@@ -446,9 +466,8 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	desktopEntry.Key("Name").SetValue(name + suffix)
 
 	// add Exec
-	binDir := path.Join(xdg.Home, ".local", "bin")
-	binFile := path.Join(binDir, appimage.Executable)
-	desktopEntry.Key("Exec").SetValue(binFile + " %U")
+	binFile := path.Join(binDirPath(), appimage.Executable)
+	desktopEntry.Key("Exec").SetValue(desktopExec(binFile) + " %U")
 	desktopEntry.Key("TryExec").SetValue(binFile)
 
 	tempDesktopDir := path.Join(cfg.LocalStore, "desktop")

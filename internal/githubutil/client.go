@@ -3,11 +3,13 @@ package githubutil
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"appman/internal/httpx"
 	"github.com/google/go-github/v31/github"
 )
 
@@ -69,7 +71,10 @@ type bearerTransport struct {
 
 func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
-	r.Header.Set("Authorization", "Bearer "+t.Token)
+	// The transport also sees redirected requests: send the token only to GitHub.
+	if isGitHubHost(r.URL) {
+		r.Header.Set("Authorization", "Bearer "+t.Token)
+	}
 	if r.Header.Get("Accept") == "" {
 		r.Header.Set("Accept", "application/vnd.github+json")
 	}
@@ -80,17 +85,18 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return base.RoundTrip(r)
 }
 
+// isGitHubHost reports whether the token may be sent to u.
+func isGitHubHost(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	return u.Scheme == "https" && (host == "github.com" || host == "api.github.com")
+}
+
 // NewHTTPClient returns an HTTP client with timeout and optional Bearer token.
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	c := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}
+	c := httpx.NewClient(timeout)
 	if tok := Token(); tok != "" {
 		c.Transport = &bearerTransport{Token: tok, Base: c.Transport}
 	}

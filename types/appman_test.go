@@ -2,7 +2,6 @@
 package types
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -190,9 +189,8 @@ func TestAppmanReleasesGetAssetsFromTag(t *testing.T) {
 	if err == nil {
 		t.Error("GetAssetsFromTag() should return error for non-existing tag")
 	}
-	var targetErr error = errors.New("could not find tag in release")
-	if !errors.Is(err, targetErr) {
-		t.Errorf("Error should match expected: %v", err)
+	if err != nil && err.Error() != "could not find tag in release" {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 

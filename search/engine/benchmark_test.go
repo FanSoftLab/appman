@@ -66,7 +66,7 @@ func BenchmarkScorer(b *testing.B) {
 func BenchmarkSearch(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -85,7 +85,7 @@ func BenchmarkSearch(b *testing.B) {
 func BenchmarkSearchWithFilter(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -146,7 +146,7 @@ func BenchmarkLevenshteinDistance(b *testing.B) {
 func BenchmarkSuggestions(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -163,7 +163,7 @@ func BenchmarkSuggestions(b *testing.B) {
 func BenchmarkBM25Scoring(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -194,13 +194,13 @@ func generateTestApps(n int) []types.AppmanIndex {
 		nameIdx := i % len(names)
 		catIdx := i % len(categories)
 		apps[i] = types.AppmanIndex{
-			ID:          "app-" + string(rune('a'+i%26)) + string(rune('0'+i%10)),
-			Name:        names[nameIdx] + " " + string(rune('1'+i%9)),
-			Image:       "image-" + string(rune('a'+i%26)),
-			Maintainer:  "maintainer-" + string(rune('a'+i%26)),
-			Summary:     "A " + categories[catIdx] + " tool for " + names[nameIdx],
-			Links:       []types.AppmanSource{{Type: "GitHub", URL: "https://github.com/example"}},
-			Categories:  []string{categories[catIdx]},
+			ID:         "app-" + string(rune('a'+i%26)) + string(rune('0'+i%10)),
+			Name:       names[nameIdx] + " " + string(rune('1'+i%9)),
+			Image:      "image-" + string(rune('a'+i%26)),
+			Maintainer: "maintainer-" + string(rune('a'+i%26)),
+			Summary:    "A " + categories[catIdx] + " tool for " + names[nameIdx],
+			Links:      []types.AppmanSource{{Type: "GitHub", URL: "https://github.com/example"}},
+			Categories: []string{categories[catIdx]},
 		}
 	}
 	return apps

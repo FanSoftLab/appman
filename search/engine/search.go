@@ -15,65 +15,9 @@ import (
 func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	start := time.Now()
 
-	// Expand query with synonyms/aliases for better recall
-	expandedQueries := []string{opts.Query}
-	if opts.Query != "" && e.queryExpander != nil {
-		expandedQueries = e.queryExpander.Expand(opts.Query)
-	}
-
-	// Get candidate set - use union of candidates from all expanded queries
-	var allCandidates []int
-	candidateSet := make(map[int]struct{})
-
-	for _, q := range expandedQueries {
-		var candidates []int
-		if q != "" {
-			candidates = e.index.CandidateSet(q, e.opts.MaxCandidates)
-		} else {
-			// No query - return all (up to limit)
-			candidates = make([]int, e.index.entryCount)
-			for i := range candidates {
-				candidates[i] = i
-			}
-		}
-
-		for _, c := range candidates {
-			candidateSet[c] = struct{}{}
-		}
-	}
-
-	allCandidates = make([]int, 0, len(candidateSet))
-	for c := range candidateSet {
-		allCandidates = append(allCandidates, c)
-	}
-
-	// Apply filter if specified
-	if opts.Filter != "" {
-		filterNode, err := e.filter.Parse(opts.Filter)
-		if err != nil {
-			return SearchResult{}, err
-		}
-		allCandidates = e.filter.ApplyCandidates(allCandidates, filterNode)
-	}
-
-	// Score candidates using the ORIGINAL query (not expanded) for scoring relevance
-	scored := e.scorer.ScoreBatch(allCandidates, opts.Query)
-
-	// When user typed a query: only keep apps that actually match textually.
-	// This makes the list shrink instead of merely re-ordering the whole catalog.
-	if q := strings.TrimSpace(opts.Query); q != "" {
-		scored = filterTextualMatches(e.index, scored, q)
-	}
-
-	// Apply minimum score threshold
-	if opts.MinScore > 0 {
-		filtered := make([]ScoredResult, 0, len(scored))
-		for _, r := range scored {
-			if r.Score >= opts.MinScore {
-				filtered = append(filtered, r)
-			}
-		}
-		scored = filtered
+	scored, term, err := e.rank(opts)
+	if err != nil {
+		return SearchResult{}, err
 	}
 
 	// Hits before limit (for "found X of Y")
@@ -96,7 +40,7 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	entries := make([]ScoredEntry, len(scored))
 	for i, r := range scored {
 		// Re-score to get field matches
-		_, matches := e.scorer.scoreEntry(r.Idx, opts.Query)
+		_, matches := e.scorer.scoreEntry(r.Idx, term)
 		entries[i] = ScoredEntry{
 			Entry:   &e.index.entries[r.Idx],
 			Score:   r.Score,
@@ -128,21 +72,72 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	}, nil
 }
 
-
-// filterTextualMatches keeps only entries where the query appears in
-// name, id, summary, maintainer, or category (case-insensitive).
-func filterTextualMatches(idx *SearchIndex, scored []ScoredResult, query string) []ScoredResult {
-	if idx == nil || query == "" {
-		return scored
+// rank returns every entry that matches opts, best first, and the term that
+// was used for scoring.
+//
+// Text matching runs before scoring: it is cheap and drops most of the
+// catalog. Wider interpretations are tried only when the phrase itself has no
+// hits, so the list shrinks while the user types.
+func (e *SearchEngine) rank(opts SearchOptions) ([]ScoredResult, string, error) {
+	if e.index == nil {
+		return nil, opts.Query, nil
 	}
-	q := normalizeQuery(query)
-	out := make([]ScoredResult, 0, len(scored))
-	for _, r := range scored {
-		if r.Idx < 0 || r.Idx >= idx.entryCount {
-			continue
+
+	candidates := make([]int, e.index.entryCount)
+	for i := range candidates {
+		candidates[i] = i
+	}
+	if opts.Filter != "" {
+		node, err := e.filter.Parse(opts.Filter)
+		if err != nil {
+			return nil, opts.Query, err
 		}
-		if entryMatchesQuery(idx, r.Idx, q) {
-			out = append(out, r)
+		candidates = e.filter.ApplyCandidates(candidates, node)
+	}
+
+	q := normalizeQuery(strings.TrimSpace(opts.Query))
+	term := q
+	var scored []ScoredResult
+	if q == "" {
+		scored = e.scorer.ScoreBatch(candidates, "")
+	} else {
+		scored = e.scorer.ScoreBatch(e.matching(candidates, q), q)
+		if words := strings.Fields(q); len(scored) == 0 && len(words) > 1 {
+			scored = e.scorer.ScoreBatch(e.matching(candidates, words...), q)
+		}
+		if len(scored) == 0 && e.queryExpander != nil {
+			for _, alias := range e.queryExpander.Aliases(q) {
+				if scored = e.scorer.ScoreBatch(e.matching(candidates, alias), alias); len(scored) > 0 {
+					term = alias
+					break
+				}
+			}
+		}
+	}
+
+	if opts.MinScore > 0 {
+		kept := scored[:0]
+		for _, r := range scored {
+			if r.Score >= opts.MinScore {
+				kept = append(kept, r)
+			}
+		}
+		scored = kept
+	}
+	return scored, term, nil
+}
+
+// matching keeps the candidates that contain every word (name, id, summary,
+// maintainer or category).
+func (e *SearchEngine) matching(candidates []int, words ...string) []int {
+	var out []int
+	for _, i := range candidates {
+		ok := i >= 0 && i < e.index.entryCount
+		for _, w := range words {
+			ok = ok && entryMatchesQuery(e.index, i, w)
+		}
+		if ok {
+			out = append(out, i)
 		}
 	}
 	return out
@@ -354,75 +349,21 @@ func (e *SearchEngine) SearchStreaming(opts SearchOptions) StreamingResult {
 		defer close(ch)
 		defer cancel()
 
-		// Expand query with synonyms/aliases for better recall
-		expandedQueries := []string{opts.Query}
-		if opts.Query != "" && e.queryExpander != nil {
-			expandedQueries = e.queryExpander.Expand(opts.Query)
+		scored, term, err := e.rank(opts)
+		if err != nil {
+			return
 		}
-
-		// Get candidate set - use union of candidates from all expanded queries
-		var allCandidates []int
-		candidateSet := make(map[int]struct{})
-
-		for _, q := range expandedQueries {
-			var candidates []int
-			if q != "" {
-				candidates = e.index.CandidateSet(q, e.opts.MaxCandidates)
-			} else {
-				candidates = make([]int, e.index.entryCount)
-				for i := range candidates {
-					candidates[i] = i
-				}
-			}
-
-			for _, c := range candidates {
-				candidateSet[c] = struct{}{}
-			}
-		}
-
-		allCandidates = make([]int, 0, len(candidateSet))
-		for c := range candidateSet {
-			allCandidates = append(allCandidates, c)
-		}
-
-		if opts.Filter != "" {
-			filterNode, err := e.filter.Parse(opts.Filter)
-			if err != nil {
-				return
-			}
-			allCandidates = e.filter.ApplyCandidates(allCandidates, filterNode)
-		}
-
 		limit := opts.Limit
 		if limit <= 0 {
 			limit = 20
 		}
-
-		// Score all candidates first
-		scored := e.scorer.ScoreBatch(allCandidates, opts.Query)
-
-		// Apply min score
-		if opts.MinScore > 0 {
-			filtered := make([]ScoredResult, 0, len(scored))
-			for _, r := range scored {
-				if r.Score >= opts.MinScore {
-					filtered = append(filtered, r)
-				}
-			}
-			scored = filtered
-		}
-
-		// Sort by score descending
-		sort.Slice(scored, func(i, j int) bool {
-			return scored[i].Score > scored[j].Score
-		})
 
 		// Send top results
 		for i, r := range scored {
 			if i >= limit {
 				break
 			}
-			_, matches := e.scorer.scoreEntry(r.Idx, opts.Query)
+			_, matches := e.scorer.scoreEntry(r.Idx, term)
 			select {
 			case ch <- ScoredEntry{
 				Entry:   &e.index.entries[r.Idx],
@@ -445,26 +386,26 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 	}
 
 	idx := &SearchIndex{
-		entries:            make([]types.AppmanIndex, len(entries)),
-		names:              make([]string, len(entries)),
-		ids:                make([]string, len(entries)),
-		summaries:          make([]string, len(entries)),
-		maintainers:        make([]string, len(entries)),
-		categories:         make([][]string, len(entries)),
-		images:             make([]string, len(entries)),
-		links:              make([][]types.AppmanSource, len(entries)),
-		idToIdx:            make(map[string]int),
-		nameTermFreq:       make(map[string]int),
-		idTermFreq:         make(map[string]int),
-		summaryTermFreq:    make(map[string]int),
-		maintainerTermFreq: make(map[string]int),
-		categoryTermFreq:   make(map[string]int),
-		nameTermFreqs:      make([]map[string]int, len(entries)),
-		idTermFreqs:        make([]map[string]int, len(entries)),
-		summaryTermFreqs:   make([]map[string]int, len(entries)),
+		entries:             make([]types.AppmanIndex, len(entries)),
+		names:               make([]string, len(entries)),
+		ids:                 make([]string, len(entries)),
+		summaries:           make([]string, len(entries)),
+		maintainers:         make([]string, len(entries)),
+		categories:          make([][]string, len(entries)),
+		images:              make([]string, len(entries)),
+		links:               make([][]types.AppmanSource, len(entries)),
+		idToIdx:             make(map[string]int),
+		nameTermFreq:        make(map[string]int),
+		idTermFreq:          make(map[string]int),
+		summaryTermFreq:     make(map[string]int),
+		maintainerTermFreq:  make(map[string]int),
+		categoryTermFreq:    make(map[string]int),
+		nameTermFreqs:       make([]map[string]int, len(entries)),
+		idTermFreqs:         make([]map[string]int, len(entries)),
+		summaryTermFreqs:    make([]map[string]int, len(entries)),
 		maintainerTermFreqs: make([]map[string]int, len(entries)),
-		version:            e.opts.IndexVersion,
-		builtAt:            time.Now(),
+		version:             e.opts.IndexVersion,
+		builtAt:             time.Now(),
 	}
 
 	// Copy and preprocess entries
@@ -533,22 +474,18 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 		idx.avgSummaryLen = totalSummaryLen / idx.entryCount
 	}
 
-	// Build n-gram index
-	idx.ngramIndex = BuildNgramIndex(entries)
-
 	// Build category bitsets
-	idx.categoryBitsets = make(map[string]*BitSet)
-	for cat := range categorySet {
-		bs := NewBitSet(uint(idx.entryCount))
-		for i, entry := range entries {
-			for _, c := range entry.Categories {
-				if strings.ToLower(c) == cat {
-					bs.Set(uint(i))
-					break
-				}
+	idx.categoryBitsets = make(map[string]*BitSet, len(categorySet))
+	for i, entry := range entries {
+		for _, c := range entry.Categories {
+			cat := strings.ToLower(c)
+			bs := idx.categoryBitsets[cat]
+			if bs == nil {
+				bs = NewBitSet(uint(idx.entryCount))
+				idx.categoryBitsets[cat] = bs
 			}
+			bs.Set(uint(i))
 		}
-		idx.categoryBitsets[cat] = bs
 	}
 
 	// Build category hierarchy
@@ -565,9 +502,7 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 
 	// Save to cache if enabled
 	if e.cache != nil {
-		if err := e.cache.Save(idx); err != nil {
-			// Cache save failure is non-fatal
-		}
+		_ = e.cache.Save(idx) // the cache is optional
 	}
 
 	return nil
@@ -581,20 +516,20 @@ func buildCategoryHierarchy(categories map[string]struct{}) (map[string][]string
 
 	// Known category hierarchy for tech/apps
 	hierarchy := map[string][]string{
-		"development":   {"editor", "ide", "terminal", "shell", "cli", "debugger", "profiler", "build", "vcs", "git", "github", "gitlab", "ci", "cd", "testing", "linter", "formatter"},
-		"network":       {"vpn", "proxy", "firewall", "dns", "ssh", "remote", "download", "transfer", "sync", "sharing", "web", "browser", "api", "http", "grpc"},
-		"database":      {"sql", "nosql", "cache", "kv", "key-value", "postgres", "mysql", "redis", "mongodb", "sqlite", "migration", "orm"},
-		"container":     {"docker", "kubernetes", "k8s", "podman", "helm", "orchestration", "registry", "image", "runtime"},
-		"cloud":         {"aws", "gcp", "azure", "serverless", "faas", "iaas", "paas", "infrastructure", "terraform", "pulumi", "ansible"},
-		"monitoring":    {"observability", "metrics", "logging", "tracing", "alerting", "prometheus", "grafana", "loki", "jaeger", "zipkin"},
-		"security":      {"vulnerability", "scan", "audit", "compliance", "encryption", "secrets", "vault", "auth", "oauth", "sso"},
-		"utility":       {"file", "archive", "compression", "backup", "sync", "rename", "search", "find", "diff", "patch", "convert", "format"},
-		"editor":        {"code", "text", "markdown", "notes", "wiki", "documentation", "writing", "publishing"},
-		"terminal":      {"shell", "console", "cli", "multiplexer", "tmux", "screen", "prompt", "completion"},
-		"multimedia":    {"image", "video", "audio", "editor", "viewer", "player", "converter", "streaming", "recording"},
-		"communication": {"chat", "email", "video", "conferencing", "messaging", "irc", "matrix", "slack", "discord", "telegram"},
-		"productivity":  {"notes", "todo", "calendar", "timer", "pomodoro", "focus", "time", "tracking", "project", "task"},
-		"system":        {"monitor", "process", "memory", "disk", "cpu", "network", "service", "daemon", "init", "log", "journal"},
+		"development":    {"editor", "ide", "terminal", "shell", "cli", "debugger", "profiler", "build", "vcs", "git", "github", "gitlab", "ci", "cd", "testing", "linter", "formatter"},
+		"network":        {"vpn", "proxy", "firewall", "dns", "ssh", "remote", "download", "transfer", "sync", "sharing", "web", "browser", "api", "http", "grpc"},
+		"database":       {"sql", "nosql", "cache", "kv", "key-value", "postgres", "mysql", "redis", "mongodb", "sqlite", "migration", "orm"},
+		"container":      {"docker", "kubernetes", "k8s", "podman", "helm", "orchestration", "registry", "image", "runtime"},
+		"cloud":          {"aws", "gcp", "azure", "serverless", "faas", "iaas", "paas", "infrastructure", "terraform", "pulumi", "ansible"},
+		"monitoring":     {"observability", "metrics", "logging", "tracing", "alerting", "prometheus", "grafana", "loki", "jaeger", "zipkin"},
+		"security":       {"vulnerability", "scan", "audit", "compliance", "encryption", "secrets", "vault", "auth", "oauth", "sso"},
+		"utility":        {"file", "archive", "compression", "backup", "sync", "rename", "search", "find", "diff", "patch", "convert", "format"},
+		"editor":         {"code", "text", "markdown", "notes", "wiki", "documentation", "writing", "publishing"},
+		"terminal":       {"shell", "console", "cli", "multiplexer", "tmux", "screen", "prompt", "completion"},
+		"multimedia":     {"image", "video", "audio", "editor", "viewer", "player", "converter", "streaming", "recording"},
+		"communication":  {"chat", "email", "video", "conferencing", "messaging", "irc", "matrix", "slack", "discord", "telegram"},
+		"productivity":   {"notes", "todo", "calendar", "timer", "pomodoro", "focus", "time", "tracking", "project", "task"},
+		"system":         {"monitor", "process", "memory", "disk", "cpu", "network", "service", "daemon", "init", "log", "journal"},
 		"virtualization": {"vm", "hypervisor", "qemu", "virtualbox", "vmware", "libvirt", "kvm", "xen"},
 	}
 

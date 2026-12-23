@@ -141,11 +141,7 @@ func TestFetchDocumentEmptyApps(t *testing.T) {
 }
 
 func TestAddRemote(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, err := ResolvePaths(tempDir)
-	if err != nil {
-		t.Fatalf("ResolvePaths failed: %v", err)
-	}
+	paths := testPaths(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -167,8 +163,8 @@ func TestAddRemote(t *testing.T) {
 		t.Fatalf("AddRemote failed: %v", err)
 	}
 
-	if meta.ID != "my-remote" {
-		t.Errorf("ID = %q, want %q", meta.ID, "my-remote")
+	if meta.ID != "my_remote" {
+		t.Errorf("ID = %q, want %q", meta.ID, "my_remote")
 	}
 	if meta.Name != "My Remote" {
 		t.Errorf("Name = %q, want %q", meta.Name, "My Remote")
@@ -206,8 +202,7 @@ func TestAddRemote(t *testing.T) {
 }
 
 func TestAddRemoteEmptyOrigin(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	_, err := AddRemote(paths, "", "Test", true)
 	if err == nil {
@@ -216,8 +211,7 @@ func TestAddRemoteEmptyOrigin(t *testing.T) {
 }
 
 func TestAddRemoteUsesDocNameWhenNameEmpty(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -243,8 +237,7 @@ func TestAddRemoteUsesDocNameWhenNameEmpty(t *testing.T) {
 }
 
 func TestRemoveRemote(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -287,8 +280,7 @@ func TestRemoveRemote(t *testing.T) {
 }
 
 func TestRemoveRemoteNotFound(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	err := RemoveRemote(paths, "nonexistent")
 	if err == nil {
@@ -297,8 +289,7 @@ func TestRemoveRemoteNotFound(t *testing.T) {
 }
 
 func TestUpdateRemote(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -346,8 +337,7 @@ func TestUpdateRemote(t *testing.T) {
 }
 
 func TestUpdateRemoteNotFound(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	err := UpdateRemote(paths, "nonexistent")
 	if err == nil {
@@ -356,8 +346,7 @@ func TestUpdateRemoteNotFound(t *testing.T) {
 }
 
 func TestImportIntoPersonal(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -423,8 +412,7 @@ func TestImportIntoPersonal(t *testing.T) {
 }
 
 func TestImportIntoPersonalWithEmptyID(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -491,8 +479,7 @@ func TestLoadDocumentFileNotFound(t *testing.T) {
 }
 
 func TestRemoteDir(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	dir := remoteDir(paths, "test-remote")
 	expected := filepath.Join(paths.RemoteRoot, "test-remote")

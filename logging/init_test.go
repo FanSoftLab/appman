@@ -9,9 +9,9 @@ import (
 
 func TestGetLoggerSingleton(t *testing.T) {
 	// Reset Logger for test
-	originalLogger := Logger
-	Logger = nil
-	defer func() { Logger = originalLogger }()
+	originalLogger := shared
+	shared = nil
+	defer func() { shared = originalLogger }()
 
 	logger1 := GetLogger()
 	if logger1 == nil {
@@ -26,9 +26,9 @@ func TestGetLoggerSingleton(t *testing.T) {
 
 func TestGetLoggerCreatesLogFile(t *testing.T) {
 	// Reset Logger for test
-	originalLogger := Logger
-	Logger = nil
-	defer func() { Logger = originalLogger }()
+	originalLogger := shared
+	shared = nil
+	defer func() { shared = originalLogger }()
 
 	// Use a temp directory for config
 	tempDir := t.TempDir()
@@ -53,9 +53,9 @@ func TestGetLoggerCreatesLogFile(t *testing.T) {
 
 func TestGetLoggerWithDebugEnv(t *testing.T) {
 	// Reset Logger for test
-	originalLogger := Logger
-	Logger = nil
-	defer func() { Logger = originalLogger }()
+	originalLogger := shared
+	shared = nil
+	defer func() { shared = originalLogger }()
 
 	// Set APPMAN_DEBUG=1
 	os.Setenv("APPMAN_DEBUG", "1")

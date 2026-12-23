@@ -127,7 +127,7 @@ func (s *SuggestionEngine) Suggest(prefix string) []Suggestion {
 		trigramCounts := make(map[string]int)
 
 		for _, h := range queryTrigrams {
-			if postings, ok := s.index.ngramIndex[h]; ok {
+			if postings, ok := s.index.ngrams()[h]; ok {
 				for _, idx := range postings {
 					if idx < uint32(len(s.index.names)) {
 						name := s.index.names[idx]

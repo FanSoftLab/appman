@@ -112,7 +112,7 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 	}
 	freqs := make([]trigramFreq, 0, len(queryTrigrams))
 	for _, h := range queryTrigrams {
-		if postings, ok := idx.ngramIndex[h]; ok {
+		if postings, ok := idx.ngrams()[h]; ok {
 			freqs = append(freqs, trigramFreq{h, len(postings)})
 		}
 	}
@@ -126,11 +126,11 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 
 	// Start with the rarest trigram's postings
 	candidates := make([]uint32, freqs[0].count)
-	copy(candidates, idx.ngramIndex[freqs[0].hash])
+	copy(candidates, idx.ngrams()[freqs[0].hash])
 
 	// Intersect with remaining trigrams (early exit if too few candidates)
 	for i := 1; i < len(freqs) && len(candidates) > maxCandidates; i++ {
-		candidates = intersectSorted(candidates, idx.ngramIndex[freqs[i].hash])
+		candidates = intersectSorted(candidates, idx.ngrams()[freqs[i].hash])
 	}
 
 	// If intersection is too small (or empty), fall back to union of all trigrams
@@ -139,7 +139,7 @@ func (idx *SearchIndex) CandidateSet(query string, maxCandidates int) []int {
 		// Union of all matching trigrams
 		unionSet := make(map[uint32]struct{})
 		for _, tf := range freqs {
-			if postings, ok := idx.ngramIndex[tf.hash]; ok {
+			if postings, ok := idx.ngrams()[tf.hash]; ok {
 				for _, c := range postings {
 					unionSet[c] = struct{}{}
 				}

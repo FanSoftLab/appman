@@ -17,29 +17,30 @@ func NewFilterEngine(index *SearchIndex) *FilterEngine {
 
 // Parse parses a filter string into a FilterNode.
 // Syntax: "category:utility category:network" (AND)
-//         "category:utility | category:network" (OR)
-//         "!category:utility" (NOT)
-//         "name:fire" (field contains)
-//         "name=fire" (field equals)
-//         "name^fire" (field prefix)
+//
+//	"category:utility | category:network" (OR)
+//	"!category:utility" (NOT)
+//	"name:fire" (field contains)
+//	"name=fire" (field equals)
+//	"name^fire" (field prefix)
 func (f *FilterEngine) Parse(filterSpec string) (FilterNode, error) {
 	if strings.TrimSpace(filterSpec) == "" {
 		return nil, nil
 	}
-	
+
 	// Split by whitespace, respecting quoted strings
 	tokens := tokenizeFilter(filterSpec)
 	if len(tokens) == 0 {
 		return nil, nil
 	}
-	
+
 	// Parse tokens into AST
 	// Simple approach: implicit AND between tokens, | for OR, ! for NOT
 	nodes := make([]FilterNode, 0, len(tokens))
-	
+
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
-		
+
 		// Handle OR operator
 		if token == "|" {
 			if len(nodes) < 2 {
@@ -51,7 +52,7 @@ func (f *FilterEngine) Parse(filterSpec string) (FilterNode, error) {
 			nodes = append(nodes, &OrFilter{Left: left, Right: right})
 			continue
 		}
-		
+
 		// Handle NOT operator
 		if strings.HasPrefix(token, "!") {
 			inner, err := f.parseToken(token[1:])
@@ -61,7 +62,7 @@ func (f *FilterEngine) Parse(filterSpec string) (FilterNode, error) {
 			nodes = append(nodes, &NotFilter{Child: inner})
 			continue
 		}
-		
+
 		// Regular token
 		node, err := f.parseToken(token)
 		if err != nil {
@@ -69,7 +70,7 @@ func (f *FilterEngine) Parse(filterSpec string) (FilterNode, error) {
 		}
 		nodes = append(nodes, node)
 	}
-	
+
 	// Combine with AND
 	if len(nodes) == 0 {
 		return nil, nil
@@ -77,7 +78,7 @@ func (f *FilterEngine) Parse(filterSpec string) (FilterNode, error) {
 	if len(nodes) == 1 {
 		return nodes[0], nil
 	}
-	
+
 	result := nodes[0]
 	for i := 1; i < len(nodes); i++ {
 		result = &AndFilter{Left: result, Right: nodes[i]}
@@ -137,7 +138,7 @@ func tokenizeFilter(s string) []string {
 	var current strings.Builder
 	inQuotes := false
 	quoteChar := rune(0)
-	
+
 	for _, r := range s {
 		switch {
 		case !inQuotes && (r == '"' || r == '\''):
@@ -155,11 +156,11 @@ func tokenizeFilter(s string) []string {
 			current.WriteRune(r)
 		}
 	}
-	
+
 	if current.Len() > 0 {
 		tokens = append(tokens, current.String())
 	}
-	
+
 	return tokens
 }
 
@@ -179,12 +180,12 @@ func (f *FilterEngine) ApplyCandidates(candidates []int, node FilterNode) []int 
 	if node == nil || len(candidates) == 0 {
 		return candidates
 	}
-	
+
 	bs := f.Evaluate(node)
 	if bs == nil {
 		return nil
 	}
-	
+
 	result := make([]int, 0, len(candidates))
 	for _, idx := range candidates {
 		if bs.Test(uint(idx)) {
@@ -232,7 +233,7 @@ func (f *NotFilter) Evaluate(idx *SearchIndex) *BitSet {
 
 // CategoryFilter matches entries by category name.
 type CategoryFilter struct {
-	Values       []string
+	Values          []string
 	IncludeChildren bool // Whether to include child categories
 }
 
@@ -290,9 +291,9 @@ func (f *FieldFilter) Evaluate(idx *SearchIndex) *BitSet {
 	if value == "" {
 		return NewBitSet(uint(idx.entryCount))
 	}
-	
+
 	result := NewBitSet(uint(idx.entryCount))
-	
+
 	var fieldData []string
 	switch f.Field {
 	case "name":
@@ -306,7 +307,7 @@ func (f *FieldFilter) Evaluate(idx *SearchIndex) *BitSet {
 	default:
 		return result // empty
 	}
-	
+
 	for i, text := range fieldData {
 		match := false
 		switch f.Op {
@@ -325,6 +326,6 @@ func (f *FieldFilter) Evaluate(idx *SearchIndex) *BitSet {
 			result.Set(uint(i))
 		}
 	}
-	
+
 	return result
 }

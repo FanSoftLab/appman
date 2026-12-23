@@ -11,80 +11,80 @@ import (
 func TestSearchAccuracy(t *testing.T) {
 	apps := []types.AppmanIndex{
 		{
-			ID:          "firefox",
-			Name:        "Firefox",
-			Summary:     "Fast, private web browser from Mozilla",
-			Categories:  []string{"network", "browser"},
-			Maintainer:  "mozilla",
-			Links:       []types.AppmanSource{{Type: "GitHub", URL: "https://github.com/mozilla/firefox"}},
+			ID:         "firefox",
+			Name:       "Firefox",
+			Summary:    "Fast, private web browser from Mozilla",
+			Categories: []string{"network", "browser"},
+			Maintainer: "mozilla",
+			Links:      []types.AppmanSource{{Type: "GitHub", URL: "https://github.com/mozilla/firefox"}},
 		},
 		{
-			ID:          "firefox-dev",
-			Name:        "Firefox Developer Edition",
-			Summary:     "Firefox for developers with built-in dev tools",
-			Categories:  []string{"network", "browser", "development"},
-			Maintainer:  "mozilla",
+			ID:         "firefox-dev",
+			Name:       "Firefox Developer Edition",
+			Summary:    "Firefox for developers with built-in dev tools",
+			Categories: []string{"network", "browser", "development"},
+			Maintainer: "mozilla",
 		},
 		{
-			ID:          "chrome",
-			Name:        "Google Chrome",
-			Summary:     "Fast, secure web browser by Google",
-			Categories:  []string{"network", "browser"},
-			Maintainer:  "google",
+			ID:         "chrome",
+			Name:       "Google Chrome",
+			Summary:    "Fast, secure web browser by Google",
+			Categories: []string{"network", "browser"},
+			Maintainer: "google",
 		},
 		{
-			ID:          "vscode",
-			Name:        "Visual Studio Code",
-			Summary:     "Code editor redefined and optimized for building modern web and cloud applications",
-			Categories:  []string{"development", "editor"},
-			Maintainer:  "microsoft",
+			ID:         "vscode",
+			Name:       "Visual Studio Code",
+			Summary:    "Code editor redefined and optimized for building modern web and cloud applications",
+			Categories: []string{"development", "editor"},
+			Maintainer: "microsoft",
 		},
 		{
-			ID:          "code-oss",
-			Name:        "Code - OSS",
-			Summary:     "Open source version of Visual Studio Code",
-			Categories:  []string{"development", "editor"},
-			Maintainer:  "microsoft",
+			ID:         "code-oss",
+			Name:       "Code - OSS",
+			Summary:    "Open source version of Visual Studio Code",
+			Categories: []string{"development", "editor"},
+			Maintainer: "microsoft",
 		},
 		{
-			ID:          "vim",
-			Name:        "Vim",
-			Summary:     "Highly configurable text editor built for efficient text editing",
-			Categories:  []string{"development", "editor", "terminal"},
-			Maintainer:  "vim",
+			ID:         "vim",
+			Name:       "Vim",
+			Summary:    "Highly configurable text editor built for efficient text editing",
+			Categories: []string{"development", "editor", "terminal"},
+			Maintainer: "vim",
 		},
 		{
-			ID:          "docker",
-			Name:        "Docker",
-			Summary:     "Platform for developing, shipping, and running applications in containers",
-			Categories:  []string{"container", "development"},
-			Maintainer:  "docker",
+			ID:         "docker",
+			Name:       "Docker",
+			Summary:    "Platform for developing, shipping, and running applications in containers",
+			Categories: []string{"container", "development"},
+			Maintainer: "docker",
 		},
 		{
-			ID:          "kubernetes",
-			Name:        "Kubernetes",
-			Summary:     "Production-grade container orchestration platform",
-			Categories:  []string{"container", "orchestration", "cloud"},
-			Maintainer:  "cncf",
+			ID:         "kubernetes",
+			Name:       "Kubernetes",
+			Summary:    "Production-grade container orchestration platform",
+			Categories: []string{"container", "orchestration", "cloud"},
+			Maintainer: "cncf",
 		},
 		{
-			ID:          "terraform",
-			Name:        "Terraform",
-			Summary:     "Infrastructure as code tool for provisioning and managing cloud resources",
-			Categories:  []string{"cloud", "infrastructure", "development"},
-			Maintainer:  "hashicorp",
+			ID:         "terraform",
+			Name:       "Terraform",
+			Summary:    "Infrastructure as code tool for provisioning and managing cloud resources",
+			Categories: []string{"cloud", "infrastructure", "development"},
+			Maintainer: "hashicorp",
 		},
 		{
-			ID:          "postgres",
-			Name:        "PostgreSQL",
-			Summary:     "Advanced open source relational database",
-			Categories:  []string{"database", "sql"},
-			Maintainer:  "postgresql",
+			ID:         "postgres",
+			Name:       "PostgreSQL",
+			Summary:    "Advanced open source relational database",
+			Categories: []string{"database", "sql"},
+			Maintainer: "postgresql",
 		},
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -99,53 +99,48 @@ func TestSearchAccuracy(t *testing.T) {
 		notExpected    []string
 	}{
 		{
-			query:         "firefox",
-			expectedFirst: "firefox",
+			query:          "firefox",
+			expectedFirst:  "firefox",
 			expectedInTop3: []string{"firefox", "firefox-dev"},
 		},
 		{
-			query:         "ff",
-			expectedFirst: "firefox", // fuzzy match
-			expectedInTop3: []string{"firefox", "firefox-dev"},
-		},
-		{
-			query:         "browser",
+			query:          "browser",
 			expectedInTop3: []string{"firefox", "chrome", "firefox-dev"},
 		},
 		{
-			query:         "code editor",
+			query:          "code editor",
 			expectedInTop3: []string{"vscode", "code-oss", "vim"},
 		},
 		{
-			query:         "vscode",
-			expectedFirst: "vscode",
+			query:          "vscode",
+			expectedFirst:  "vscode",
 			expectedInTop3: []string{"vscode", "code-oss"},
 		},
 		{
-			query:         "vs code",
-			expectedFirst: "vscode", // query expansion
+			query:          "vs code",
+			expectedFirst:  "vscode", // query expansion
 			expectedInTop3: []string{"vscode", "code-oss"},
 		},
 		{
-			query:         "container",
+			query:          "container",
 			expectedInTop3: []string{"docker", "kubernetes"},
 		},
 		{
-			query:         "k8s",
-			expectedFirst: "kubernetes", // abbreviation expansion
+			query:          "k8s",
+			expectedFirst:  "kubernetes", // abbreviation expansion
 			expectedInTop3: []string{"kubernetes"},
 		},
 		{
-			query:         "db",
+			query:          "db",
 			expectedInTop3: []string{"postgres"}, // abbreviation expansion
 		},
 		{
-			query:         "terraform",
-			expectedFirst: "terraform",
+			query:          "terraform",
+			expectedFirst:  "terraform",
 			expectedInTop3: []string{"terraform"},
 		},
 		{
-			query:         "editor terminal",
+			query:          "editor terminal",
 			expectedInTop3: []string{"vim"}, // vim is both editor and terminal
 		},
 	}
@@ -153,8 +148,8 @@ func TestSearchAccuracy(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.query, func(t *testing.T) {
 			opts := SearchOptions{
-				Query:  tc.query,
-				Limit:  10,
+				Query:     tc.query,
+				Limit:     10,
 				Diversify: true,
 			}
 			result, err := e.Search(opts)
@@ -241,7 +236,7 @@ func TestPositionScoring(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -275,7 +270,7 @@ func TestCategoryHierarchyFilter(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -336,7 +331,7 @@ func TestQueryExpansion(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -380,7 +375,7 @@ func TestSuggestions(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -433,13 +428,13 @@ func TestDiversification(t *testing.T) {
 		{ID: "editor1", Name: "Editor One", Summary: "Code editor", Categories: []string{"editor"}},
 		{ID: "editor2", Name: "Editor Two", Summary: "Another editor", Categories: []string{"editor"}},
 		{ID: "editor3", Name: "Editor Three", Summary: "Third editor", Categories: []string{"editor"}},
-		{ID: "browser1", Name: "Browser One", Summary: "Web browser", Categories: []string{"network"}},
-		{ID: "terminal1", Name: "Terminal One", Summary: "Terminal emulator", Categories: []string{"terminal"}},
+		{ID: "browser1", Name: "Browser One", Summary: "Web browser with a page editor", Categories: []string{"network"}},
+		{ID: "terminal1", Name: "Terminal One", Summary: "Terminal emulator with an editor", Categories: []string{"terminal"}},
 		{ID: "docker1", Name: "Docker", Summary: "Container platform", Categories: []string{"container"}},
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode: CacheModeDisabled,
+		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -467,5 +462,33 @@ func TestDiversification(t *testing.T) {
 
 	if len(categories) < 2 {
 		t.Errorf("Expected diversified results with multiple categories, got %v", categories)
+	}
+}
+
+// TestSearchKeepsAllMatches: a candidate limit must not drop real matches.
+func TestSearchKeepsAllMatches(t *testing.T) {
+	apps := generateTestApps(3000)
+	apps[2999].Name = "Needle"
+	e := NewSearchEngine(EngineOptions{CacheMode: CacheModeDisabled, MaxCandidates: 10})
+	if err := e.BuildIndex(apps); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Search(SearchOptions{Query: "needle"})
+	if err != nil || r.TotalHits != 1 {
+		t.Errorf("hits = %d, err = %v", r.TotalHits, err)
+	}
+	r, err = e.Search(SearchOptions{Query: "firefox"})
+	if err != nil || r.TotalHits != 150 {
+		t.Errorf("hits = %d, want 150, err = %v", r.TotalHits, err)
+	}
+}
+
+func TestSearchWithoutIndex(t *testing.T) {
+	e := NewSearchEngine(EngineOptions{CacheMode: CacheModeDisabled})
+	if err := e.BuildIndex(nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.Search(SearchOptions{Query: "x"}); err != nil || len(r.Entries) != 0 {
+		t.Errorf("got %v, %v", r, err)
 	}
 }

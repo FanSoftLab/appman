@@ -31,14 +31,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go mod tidy && go mod verify
 
 # Build for a single target (controlled by build.sh --platform)
-ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG CGO_ENABLED=1
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=${CGO_ENABLED} GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    CGO_ENABLED=${CGO_ENABLED} GOOS=linux GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w ${VERSION_LDFLAGS}" \
-    -o /app/build/bin/appman${EXT} .
+    -o /app/build/bin/appman .
 
 # Export stage for `docker build --output type=local`
 FROM scratch AS exporter

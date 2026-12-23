@@ -123,7 +123,7 @@ resolve_binary() {
 	# In a git clone: build from source. Piped from curl there is no build.sh.
 	if [[ "$DO_BUILD" == true ]] || [[ -f "${SCRIPT_DIR}/build.sh" ]]; then
 		log_info "No binary found — building with build.sh"
-		( cd "$SCRIPT_DIR" && bash ./build.sh --os "$os" --arch "$arch" ) >&2 || die "build failed"
+		( cd "$SCRIPT_DIR" && bash ./build.sh --arch "$arch" ) >&2 || die "build failed"
 		for cand in \
 			"${SCRIPT_DIR}/dist/${BIN_NAME}-${os}-${arch}" \
 			"${SCRIPT_DIR}/dist/${BIN_NAME}"
@@ -148,6 +148,8 @@ download_release() {
 	chmod +x "$tmp"
 	echo "$tmp"
 }
+
+[[ "$(uname -s)" == Linux ]] || die "appman runs only on Linux"
 
 SRC="$(resolve_binary)"
 log_info "Source binary: $SRC"

@@ -1,7 +1,7 @@
 # Makefile for Appman
 # Provides common development tasks
 
-.PHONY: help build test lint install clean release version
+.PHONY: help build test lint install clean release licenses version
 
 # Default target
 help:
@@ -14,7 +14,8 @@ help:
 	@echo "  lint        Run golangci-lint"
 	@echo "  install     Install locally to ~/.local/bin"
 	@echo "  clean       Remove build artifacts"
-	@echo "  release     Build multi-architecture binaries"
+	@echo "  release     Build Linux binaries for amd64 and arm64"
+	@echo "  licenses    Update THIRD_PARTY_LICENSES.txt"
 	@echo "  version     Show version information"
 
 # Version detection
@@ -66,21 +67,22 @@ clean:
 	@go clean -cache
 	@echo "Clean complete."
 
-# Build multi-architecture binaries for release
+# Build Linux binaries for release
 release: clean
 	@echo "Building release binaries for version $(VERSION)..."
+	@./scripts/licenses.sh --check
 	@mkdir -p dist
-	@for os in linux darwin windows; do \
-		for arch in amd64 arm64; do \
-			if [ "$$os" = "windows" ] && [ "$$arch" = "arm64" ]; then continue; fi; \
-			ext=""; \
-			if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
-			echo "Building $$os/$$arch..."; \
-			GOOS=$$os GOARCH=$$arch CGO_ENABLED=1 go build $(LDFLAGS) -o dist/$(BINARY_NAME)-$$os-$$arch$$ext .; \
-		done; \
+	@cp LICENSE THIRD_PARTY_LICENSES.txt dist/
+	@for arch in amd64 arm64; do \
+		echo "Building linux/$$arch..."; \
+		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build $(LDFLAGS) -o dist/$(BINARY_NAME)-linux-$$arch . || exit 1; \
 	done
 	@echo "Release binaries in dist/:"
 	@ls -la dist/
+
+# Update the license texts of all dependencies
+licenses:
+	@./scripts/licenses.sh
 
 # Show version information
 version:

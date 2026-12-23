@@ -3,11 +3,14 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"appman/internal/helpers"
 )
 
 // IsLocalOrigin reports whether origin is a local path or file:// URI.
@@ -84,7 +87,7 @@ func jsonMarshalDoc(doc Document) ([]byte, error) {
 }
 
 func writeFile(path string, data []byte) error {
-	return os.WriteFile(path, data, 0o644)
+	return helpers.WriteFileAtomic(path, data, 0o644)
 }
 
 // CatalogAddApp adds/replaces a GitHub app entry in personal or local remote catalog.
@@ -97,8 +100,11 @@ func CatalogAddApp(paths Paths, settings Settings, catalogID, slug, execName str
 		execName = strings.Split(slug, "/")[1]
 	}
 	doc, err := LoadCatalogApps(paths, catalogID)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		doc = EmptyDocument(catalogID)
+	} else if err != nil {
+		// Saving an empty document here would erase a catalog with a typo in it.
+		return fmt.Errorf("read catalog %s: %w", catalogID, err)
 	}
 	entry := Entry{
 		ID: execName, Name: execName, Executable: execName,
@@ -164,4 +170,3 @@ func CatalogEditApp(paths Paths, settings Settings, catalogID, name string, patc
 	}
 	return fmt.Errorf("%q not found in catalog %s", name, catalogID)
 }
-

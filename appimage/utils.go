@@ -13,11 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"golang.org/x/term"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +36,7 @@ import (
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/adrg/xdg"
 	au "github.com/srevinsaju/appimage-update"
+	"golang.org/x/term"
 )
 
 const (
@@ -46,6 +49,9 @@ const (
 // Returns the full path to the index file if found, or an empty string if not found.
 func findIndexFile(indexStore, executable string) (string, error) {
 	files, err := os.ReadDir(indexStore)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil // nothing installed yet
+	}
 	if err != nil {
 		return "", err
 	}
@@ -60,6 +66,7 @@ func findIndexFile(indexStore, executable string) (string, error) {
 	return "", nil
 }
 
+// commandExists reports whether command is on PATH.
 func commandExists(command string) bool {
 	_, err := exec.LookPath(command)
 	return err == nil
@@ -89,41 +96,48 @@ func xdgDesktopMenuUninstall(targetDesktopFile string) {
 	}
 }
 
-// List returns a slice of installed AppImages with their metadata.
-// It walks the index store directory and reads each index file.
+// List returns the installed AppImages with their metadata.
 //
-// Parameters:
-//   - appmanConfig: The appman configuration containing the IndexStore path.
-//
-// Returns a slice of AppImage structs and any error encountered.
+// A damaged index file is reported on stderr and skipped, so one bad file
+// does not block list, upgrade and export for every other app.
 func List(appmanConfig config.Store) ([]AppImage, error) {
-	apps := []AppImage{}
-
-	err := filepath.Walk(appmanConfig.IndexStore, func(path string, info os.FileInfo, err error) error {
-		if info.IsDir() {
-			return err
-		}
-
-		// Read and parse the index file
-		indexFile := filepath.Clean(path)
-		indexBytes, err := os.ReadFile(indexFile)
-		if err != nil {
-			logger.Warnf("Failed to read index file %s: %v", indexFile, err)
-			return err
-		}
-
-		var app AppImage
-		if err := json.Unmarshal(indexBytes, &app); err != nil {
-			logger.Warnf("Failed to unmarshal index file %s: %v", indexFile, err)
-			return err
-		}
-
-		apps = append(apps, app)
-
-		return err
-	})
-
+	apps, damaged, err := readIndexStore(appmanConfig.IndexStore)
+	for _, d := range damaged {
+		logger.Warnf("Skipped index file: %v", d)
+		fmt.Fprintf(os.Stderr, "%s  Skipped damaged index file: %s\n", tui.Yellow("!"), sanitize.String(d.Error()))
+	}
 	return apps, err
+}
+
+// readIndexStore reads every *.json file in the index store. Files that cannot
+// be read are returned in damaged.
+func readIndexStore(indexStore string) (apps []AppImage, damaged []error, err error) {
+	files, err := os.ReadDir(indexStore)
+	if errors.Is(err, os.ErrNotExist) {
+		return []AppImage{}, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read index store: %w", err)
+	}
+
+	apps = make([]AppImage, 0, len(files))
+	for _, file := range files {
+		if file.IsDir() || strings.HasPrefix(file.Name(), ".") || filepath.Ext(file.Name()) != ".json" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(indexStore, file.Name()))
+		if err != nil {
+			damaged = append(damaged, err)
+			continue
+		}
+		var app AppImage
+		if err := json.Unmarshal(data, &app); err != nil {
+			damaged = append(damaged, fmt.Errorf("%s: %w", file.Name(), err))
+			continue
+		}
+		apps = append(apps, app)
+	}
+	return apps, damaged, nil
 }
 
 // Install downloads and installs an AppImage from the specified source.
@@ -142,9 +156,18 @@ func List(appmanConfig config.Store) ([]AppImage, error) {
 //
 // Returns an error if download fails, installation fails, or the app is already installed
 // (unless UpdateInplace is set).
-func Install(ctx context.Context, options types.InstallOptions, config config.Store) error {
-	// Remove leftover temp*.AppImage from previous failed runs
-	cleanupOrphanTempAppImages(config.LocalStore)
+func Install(ctx context.Context, options types.InstallOptions, config config.Store) (err error) {
+	if options.Executable != "" {
+		if err := helpers.ValidateAppName(options.Executable); err != nil {
+			return err
+		}
+	}
+	for _, dir := range []string{config.LocalStore, config.IndexStore, config.IconStore} {
+		if err := os.MkdirAll(dir, dirPermRestricted); err != nil {
+			return fmt.Errorf("create store: %w", err)
+		}
+	}
+	cleanupOrphanTempAppImages(config)
 
 	result, sourceIdentifier, sourceSlug, err := fetchAsset(ctx, options, config)
 	if err != nil {
@@ -154,53 +177,7 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		return fmt.Errorf("fetch asset: %w", err)
 	}
 	if result.Asset.Download == "" && result.Asset.Name == "" {
-		return fmt.Errorf("fetch asset: empty asset (internal error)")
-	}
-
-	if err := confirmDownload(options, result.Asset); err != nil {
-		return fmt.Errorf("confirm download: %w", err)
-	}
-
-	targetAppImagePath, tmpTargetImagePath, err := prepareTargetPath(options, config, result.Asset)
-	if err != nil {
-		return fmt.Errorf("prepare target path: %w", err)
-	}
-
-	// Track unfinished downloads so we never leave garbage in LocalStore on error.
-	committed := false
-	pendingCleanup := []string{targetAppImagePath}
-	defer func() {
-		if committed {
-			return
-		}
-		for _, p := range pendingCleanup {
-			if p == "" {
-				continue
-			}
-			if err := os.Remove(p); err == nil {
-				logger.Debugf("Cleaned up incomplete download: %s", p)
-			}
-		}
-	}()
-
-	if err := downloadAppImage(options, result.Asset, targetAppImagePath); err != nil {
-		return fmt.Errorf("download appimage: %w", err)
-	}
-
-	// Pre-flight: downloaded file must look like a usable AppImage
-	if err := validateDownloadedAppImage(targetAppImagePath); err != nil {
-		return fmt.Errorf("update pre-check failed: %w", err)
-	}
-
-	if options.UpdateInplace {
-		// After successful commit, temp path is gone; final path is the new install.
-		newPath, err := handleUpdateInplace(options, config, targetAppImagePath, tmpTargetImagePath)
-		if err != nil {
-			return fmt.Errorf("handle update inplace: %w", err)
-		}
-		targetAppImagePath = newPath
-		// Temp was renamed away — only clean final path if later steps hard-fail before index write.
-		pendingCleanup = []string{}
+		return errors.New("fetch asset: empty asset (internal error)")
 	}
 
 	// Ensure executable name (GitHub-only --from can leave it empty)
@@ -215,6 +192,64 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 	}
 	if strings.TrimSpace(options.Name) == "" {
 		options.Name = options.Executable
+	}
+	if err := helpers.ValidateAppName(options.Executable); err != nil {
+		return err
+	}
+
+	if err := confirmDownload(options, result.Asset); err != nil {
+		return fmt.Errorf("confirm download: %w", err)
+	}
+
+	tmpPath, targetAppImagePath, err := prepareTargetPath(options, config, result.Asset)
+	if err != nil {
+		return fmt.Errorf("prepare target path: %w", err)
+	}
+
+	// Every path created below is listed here until the install is complete,
+	// so a failure at any step leaves nothing behind.
+	created := []string{tmpPath}
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, p := range created {
+			if p != "" && os.Remove(p) == nil {
+				logger.Debugf("Rolled back %s", p)
+			}
+		}
+	}()
+
+	if err := downloadAppImage(ctx, options, result.Asset, tmpPath); err != nil {
+		return fmt.Errorf("download appimage: %w", err)
+	}
+
+	// Pre-flight: downloaded file must look like a usable AppImage
+	if err := validateDownloadedAppImage(tmpPath); err != nil {
+		return fmt.Errorf("downloaded file check failed: %w", err)
+	}
+
+	// The previous AppImage stays on disk until the new index is written.
+	previousPath := ""
+	if options.UpdateInplace {
+		previousPath = installedPath(config, options.Executable)
+	}
+	if !helpers.CheckIfFileExists(targetAppImagePath) {
+		created = append(created, targetAppImagePath)
+	}
+	if err := commitAppImage(tmpPath, targetAppImagePath); err != nil {
+		return err
+	}
+
+	// Link first: the user may refuse to replace a foreign file in ~/.local/bin.
+	binFile, err := createBinSymlink(options, config, targetAppImagePath)
+	if err != nil {
+		return fmt.Errorf("create bin symlink: %w", err)
+	}
+	if options.UpdateInplace {
+		created = nil // the link already points at the new file: keep it
+	} else {
+		created = append(created, binFile)
 	}
 
 	app := buildAppImage(targetAppImagePath, options, sourceIdentifier, sourceSlug, result.Version, result.UpdatedAt)
@@ -248,6 +283,9 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		app.Integrated = false
 	}
 	app.ExtractThumbnail(config.IconStore)
+	if !options.UpdateInplace {
+		created = append(created, app.IconPath, app.IconPathHicolor)
+	}
 	if err := app.ProcessDesktopFile(config); err != nil {
 		// On inplace update / silent mode, missing .desktop must not destroy the install.
 		if options.UpdateInplace || options.SkipIntegrate || options.Silent {
@@ -264,13 +302,10 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		return fmt.Errorf("write index file: %w", err)
 	}
 
-	if err := createBinSymlink(options, config, targetAppImagePath); err != nil {
-		return fmt.Errorf("create bin symlink: %w", err)
+	if previousPath != "" && previousPath != targetAppImagePath {
+		logger.Debugf("Removing previous AppImage file %s", previousPath)
+		_ = os.Remove(previousPath)
 	}
-
-	// Install fully recorded — do not delete the AppImage on the way out.
-	committed = true
-	pendingCleanup = nil
 
 	// Quiet during silent/inplace updates — outer update/upgrade prints the summary
 	if !options.Silent && !options.UpdateInplace {
@@ -432,9 +467,6 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 						options.Executable = h.Executable
 						options.Name = h.Name
 					}
-					if h.Version != "" && options.Version == "" {
-						options.Version = h.Version
-					}
 					if h.FromGithub {
 						options.FromGithub = true
 						options.From = h.From
@@ -447,9 +479,7 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 						options.From = h.From
 						result.Asset, sourceSlug, err = prepareDirectURLAsset(options, h.From)
 						sourceIdentifier = SourceDirectURL
-						if options.Version != "" {
-							result.Version = options.Version
-						}
+						result.Version = firstNonEmpty(options.Version, h.Version)
 						break
 					}
 					// type catalog → fall through to official by name
@@ -551,24 +581,11 @@ func prepareDirectURLAsset(options types.InstallOptions, sourceSlug string) (typ
 		}
 	}
 
-	// Display / index name
-	displayName := options.Executable
-	if displayName == "" {
-		displayName = options.Name
-	}
-	if displayName == "" {
-		displayName = strings.TrimSuffix(fileName, ".AppImage")
-		displayName = strings.TrimSuffix(displayName, ".appimage")
-	}
-
 	asset := types.AppmanDlAsset{
 		Name:     fileName,
 		Download: sourceSlug,
 		Size:     "(unknown)",
 	}
-	// Keep executable for later steps via options; Name field is filename only
-	_ = displayName
-
 	return asset, sourceSlug, nil
 }
 
@@ -587,52 +604,82 @@ func confirmDownload(options types.InstallOptions, asset types.AppmanDlAsset) er
 	}
 
 	if !confirmDownload {
-		return exceptions.ErrSilenceRequested
+		return exceptions.ErrUserAborted
 	}
 
 	return nil
 }
 
-func prepareTargetPath(options types.InstallOptions, config config.Store, asset types.AppmanDlAsset) (string, string, error) {
-	targetAppImagePath := path.Join(config.LocalStore, asset.GetBaseName())
-
-	var tmpTargetImagePath string
-
-	if options.UpdateInplace {
-		file, _ := os.CreateTemp(config.LocalStore, "temp*.AppImage")
-		tmpTargetImagePath = targetAppImagePath
-		targetAppImagePath = file.Name()
-	}
-
-	absPath, err := filepath.Abs(targetAppImagePath)
+// prepareTargetPath creates an empty temporary file for the download and
+// returns it with the final path. Both are in LocalStore, so the final rename
+// is atomic.
+func prepareTargetPath(options types.InstallOptions, config config.Store, asset types.AppmanDlAsset) (tmpPath, finalPath string, err error) {
+	store, err := filepath.Abs(config.LocalStore)
 	if err != nil {
 		return "", "", fmt.Errorf("abs path: %w", err)
 	}
 
-	logger.Debugf("Target file path %s", absPath)
+	finalPath = filepath.Join(store, asset.GetBaseName())
+	// Different projects can publish the same file name ("app-x86_64.AppImage").
+	apps, _, err := readIndexStore(config.IndexStore)
+	if err != nil {
+		return "", "", err
+	}
+	for i := range apps {
+		if filepath.Clean(apps[i].Filepath) == finalPath && !strings.EqualFold(apps[i].Executable, options.Executable) {
+			finalPath = filepath.Join(store, options.Executable+"-"+asset.GetBaseName())
+			break
+		}
+	}
 
-	return absPath, tmpTargetImagePath, nil
+	file, err := os.CreateTemp(store, tempPrefix+"*.AppImage")
+	if err != nil {
+		return "", "", fmt.Errorf("create temporary file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return "", "", fmt.Errorf("create temporary file: %w", err)
+	}
+
+	logger.Debugf("Target file path %s", finalPath)
+
+	return file.Name(), finalPath, nil
 }
 
-// validateDownloadedAppImage performs cheap checks before replacing an installed app.
-// Fails early so a bad download never wipes the previous installation metadata.
+const (
+	tempPrefix = ".appman-"
+	// orphanAge protects downloads that another appman process (such as the
+	// daemon) is still writing.
+	orphanAge = time.Hour
+)
 
-// cleanupOrphanTempAppImages removes temp*.AppImage left by interrupted installs/updates.
-func cleanupOrphanTempAppImages(localStore string) {
-	if localStore == "" {
-		return
-	}
-	matches, err := filepath.Glob(filepath.Join(localStore, "temp*.AppImage"))
+// legacyTempName matches temporary files of older appman versions. Do not
+// loosen it: "temp*.AppImage" also matches real apps such as "tempo.AppImage".
+var legacyTempName = regexp.MustCompile(`^temp[0-9]{6,}\.AppImage$`)
+
+// cleanupOrphanTempAppImages removes temporary files left by interrupted runs.
+func cleanupOrphanTempAppImages(cfg config.Store) {
+	files, err := os.ReadDir(cfg.LocalStore)
 	if err != nil {
 		return
 	}
-	for _, m := range matches {
-		if err := os.Remove(m); err == nil {
-			logger.Debugf("Removed orphan temp AppImage: %s", m)
+	for _, f := range files {
+		name := f.Name()
+		isTemp := strings.HasPrefix(name, tempPrefix) && strings.HasSuffix(name, ".AppImage")
+		if !isTemp && !legacyTempName.MatchString(name) {
+			continue
+		}
+		info, err := f.Info()
+		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < orphanAge {
+			continue
+		}
+		if err := os.Remove(filepath.Join(cfg.LocalStore, name)); err == nil {
+			logger.Debugf("Removed orphan temp AppImage: %s", name)
 		}
 	}
 }
 
+// validateDownloadedAppImage performs cheap checks before replacing an installed app.
+// Fails early so a bad download never wipes the previous installation metadata.
 func validateDownloadedAppImage(path string) error {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -646,9 +693,9 @@ func validateDownloadedAppImage(path string) error {
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	magic := make([]byte, 4)
-	if _, err := f.Read(magic); err != nil {
+	if _, err := io.ReadFull(f, magic); err != nil {
 		return fmt.Errorf("read magic: %w", err)
 	}
 	if magic[0] != 0x7f || magic[1] != 'E' || magic[2] != 'L' || magic[3] != 'F' {
@@ -657,7 +704,7 @@ func validateDownloadedAppImage(path string) error {
 	return nil
 }
 
-func downloadAppImage(options types.InstallOptions, asset types.AppmanDlAsset, targetPath string) error {
+func downloadAppImage(ctx context.Context, options types.InstallOptions, asset types.AppmanDlAsset, targetPath string) error {
 	logger.Debugf("Connecting to %s", asset.Download)
 
 	if strings.HasPrefix(asset.Download, "file://") {
@@ -667,66 +714,41 @@ func downloadAppImage(options types.InstallOptions, asset types.AppmanDlAsset, t
 		if _, err := helpers.CopyFile(sourceFile, targetPath); err != nil {
 			return fmt.Errorf("copy file: %w", err)
 		}
-		// AppImage files require execute permissions to run - G302 false positive
-		return os.Chmod(targetPath, filePermExecutable) //nolint:gosec // G302: AppImage files require execute permissions
+		return nil
 	}
 
-	return tui.DownloadFileWithProgressBar(asset.Download, targetPath, options.Executable)
+	if strings.HasPrefix(strings.ToLower(asset.Download), "http://") {
+		tui.BreakPending()
+		fmt.Printf("%s  Unencrypted download (http): the file can be changed on the way\n", tui.Yellow("!"))
+	}
+
+	return tui.DownloadFileWithProgressBar(ctx, asset.Download, targetPath, options.Executable)
 }
 
-func handleUpdateInplace(options types.InstallOptions, config config.Store, targetPath, tmpTargetPath string) (string, error) {
-	// targetPath = newly downloaded temp file
-	// tmpTargetPath = final destination (usually same basename as the new asset)
-	//
-	// IMPORTANT: do NOT call Remove() here — it deletes the index, symlink and
-	// desktop files. If a later step (desktop extraction) fails, the app would
-	// disappear. Only swap files; metadata is rewritten after a successful install.
-
-	logger.Debugf("Committing update: %s → %s", targetPath, tmpTargetPath)
-
-	// If an older AppImage exists at a different path, remember it for cleanup.
-	oldPath := ""
-	if indexFile, err := findIndexFile(config.IndexStore, options.Executable); err == nil && indexFile != "" {
-		var prev AppImage
-		if b, rerr := os.ReadFile(filepath.Clean(indexFile)); rerr == nil {
-			if json.Unmarshal(b, &prev) == nil && prev.Filepath != "" {
-				absOld, _ := filepath.Abs(prev.Filepath)
-				absNew, _ := filepath.Abs(tmpTargetPath)
-				if absOld != "" && absOld != absNew {
-					oldPath = absOld
-				}
-			}
-		}
+// installedPath returns the AppImage path recorded for executable, or "".
+func installedPath(cfg config.Store, executable string) string {
+	app, err := loadAppFromIndex(types.Options{Executable: executable}, cfg)
+	if err != nil || app.Filepath == "" {
+		return ""
 	}
-
-	// Ensure destination directory exists
-	if err := os.MkdirAll(filepath.Dir(tmpTargetPath), 0o755); err != nil {
-		return "", fmt.Errorf("mkdir destination: %w", err)
+	abs, err := filepath.Abs(app.Filepath)
+	if err != nil {
+		return ""
 	}
+	return abs
+}
 
-	// Replace destination atomically when possible
-	if helpers.CheckIfFileExists(tmpTargetPath) {
-		_ = os.Remove(tmpTargetPath)
+// commitAppImage moves a checked download to its final path. The rename
+// replaces an existing file atomically: there is no moment without a usable
+// AppImage, and a running app keeps its open file.
+func commitAppImage(tmpPath, finalPath string) error {
+	if err := os.Chmod(tmpPath, filePermExecutable); err != nil { //nolint:gosec // G302: AppImage files must be executable
+		return fmt.Errorf("chmod: %w", err)
 	}
-	if err := os.Rename(targetPath, tmpTargetPath); err != nil {
-		// Cross-device fallback
-		if _, copyErr := helpers.CopyFile(targetPath, tmpTargetPath); copyErr != nil {
-			return "", fmt.Errorf("failed to update appimage in place: %w", err)
-		}
-		_ = os.Remove(targetPath)
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		return fmt.Errorf("move AppImage into place: %w", err)
 	}
-
-	if err := os.Chmod(tmpTargetPath, filePermExecutable); err != nil { //nolint:gosec
-		return "", fmt.Errorf("chmod: %w", err)
-	}
-
-	// Remove previous AppImage blob only (keep index until new one is written)
-	if oldPath != "" && oldPath != tmpTargetPath {
-		logger.Debugf("Removing previous AppImage file %s", oldPath)
-		_ = os.Remove(oldPath)
-	}
-
-	return tmpTargetPath, nil
+	return nil
 }
 
 func buildAppImage(filepath string, options types.InstallOptions, sourceIdentifier, sourceSlug, version, updatedAt string) *AppImage {
@@ -793,31 +815,53 @@ func writeIndexFile(app *AppImage, options types.InstallOptions, config config.S
 	indexFile := path.Join(config.IndexStore, options.Executable) + ".json"
 	logger.Debugf("Writing JSON index to %s", indexFile)
 
-	return os.WriteFile(indexFile, indexBytes, filePermPrivate)
+	return helpers.WriteFileAtomic(indexFile, indexBytes, filePermPrivate)
 }
 
-func createBinSymlink(options types.InstallOptions, config config.Store, targetAppImagePath string) error {
-	binDir := path.Join(xdg.Home, ".local", "bin")
+// createBinSymlink links ~/.local/bin/<executable> to the AppImage and returns
+// the link path.
+func createBinSymlink(options types.InstallOptions, config config.Store, targetAppImagePath string) (string, error) {
+	binDir := binDirPath()
 	binFile := path.Join(binDir, options.Executable)
+	if binFile == targetAppImagePath {
+		return "", nil // LocalStore is ~/.local/bin and the file already has this name
+	}
 
-	if !helpers.CheckIfDirectoryExists(binDir) {
-		if err := os.MkdirAll(binDir, dirPermRestricted); err != nil {
-			return fmt.Errorf("create bin dir: %w", err)
-		}
+	if err := os.MkdirAll(binDir, dirPermRestricted); err != nil {
+		return "", fmt.Errorf("create bin dir: %w", err)
 	}
 
 	if err := handleExistingBinPath(binFile, targetAppImagePath, config, options); err != nil {
-		return fmt.Errorf("handle existing symlink: %w", err)
+		return "", fmt.Errorf("handle existing symlink: %w", err)
 	}
 
-	if !strings.Contains(os.Getenv("PATH"), binDir) {
+	if !slices.Contains(filepath.SplitList(os.Getenv("PATH")), binDir) {
 		logger.Warnf("The app %s are installed in '%s' which is not on PATH.", options.Executable, binDir)
 		logger.Warnf("Consider adding this directory to PATH. See https://linuxize.com/post/how-to-add-directory-to-path-in-linux/")
 	}
 
 	logger.Debugf("Creating symlink to %s", binFile)
 
-	return os.Symlink(targetAppImagePath, binFile)
+	return binFile, os.Symlink(targetAppImagePath, binFile)
+}
+
+func binDirPath() string {
+	return path.Join(xdg.Home, ".local", "bin")
+}
+
+// linkPointsInto reports whether link is a symlink to a file below dir.
+// It also works when the target no longer exists.
+func linkPointsInto(link, dir string) bool {
+	target, err := os.Readlink(link)
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(link); err == nil {
+		target = resolved
+	} else if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	return helpers.IsWithin(dir, target)
 }
 
 // handleExistingBinPath resolves conflicts at ~/.local/bin/<executable>.
@@ -843,8 +887,7 @@ func handleExistingBinPath(binFile, newTarget string, config config.Store, optio
 		}
 	}
 
-	store := filepath.Clean(config.LocalStore)
-	if strings.HasPrefix(filepath.Clean(current), store) {
+	if linkPointsInto(binFile, config.LocalStore) {
 		logger.Debugf("%s points into appman store (%s) — replacing", binFile, current)
 		return removeBinPath(binFile)
 	}
@@ -902,7 +945,7 @@ func removeBinPath(binFile string) error {
 // Returns a slice of successfully updated app executable names, and any error
 // encountered during the process (individual app failures are logged but don't stop the process).
 func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool) ([]string, error) {
-	cleanupOrphanTempAppImages(config.LocalStore)
+	cleanupOrphanTempAppImages(config)
 	apps, err := List(config)
 
 	updatedApps := []string{}
@@ -1011,8 +1054,20 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 		)
 		tui.BeginPending()
 
-		app, err := update(ctx, options, config)
+		var app *AppImage
+		if chk.definitive && chk.asset != nil {
+			// The check above already found the asset: do not ask the server again.
+			app, err = applySourceUpdate(ctx, options, config, chk.app, chk.asset, chk.assetVer)
+		} else {
+			app, err = update(ctx, options, config)
+		}
 		finishPendingRow()
+
+		// Ctrl+C during a download stops the whole run, not one app.
+		if errors.Is(err, exceptions.ErrInterrupt) || ctx.Err() != nil {
+			fmt.Println()
+			return updatedApps, exceptions.ErrInterrupt
+		}
 
 		switch {
 		case err != nil && errors.Is(err, exceptions.ErrUpToDate):
@@ -1073,6 +1128,11 @@ type updateCheck struct {
 	newVer     string // "" when up to date
 	err        error
 	definitive bool // source is GitHub or catalog: update() would run the same check
+
+	// Set when a newer version exists.
+	app      *AppImage
+	asset    *types.AppmanDlAsset
+	assetVer string
 }
 
 // upgradeCheckWorkers bounds parallel update checks: enough to hide network
@@ -1104,8 +1164,7 @@ func checkAllUpdates(ctx context.Context, apps []AppImage, cfg config.Store) []u
 			defer wg.Done()
 			for i := range jobs {
 				opts := types.Options{Name: apps[i].Executable, Executable: apps[i].Executable, Silent: true}
-				ver, definitive, err := checkUpdateSource(ctx, opts, cfg)
-				results[i] = updateCheck{newVer: ver, err: err, definitive: definitive}
+				results[i] = checkUpdateSource(ctx, opts, cfg)
 				mu.Lock()
 				done++
 				progress()
@@ -1128,41 +1187,43 @@ func checkAllUpdates(ctx context.Context, apps []AppImage, cfg config.Store) []u
 // checkUpdateSource reports the newer version for one installed app without
 // downloading anything ("" when up to date), and whether the app has a GitHub
 // or catalog source, where update() runs exactly this check first.
-func checkUpdateSource(ctx context.Context, options types.Options, cfg config.Store) (string, bool, error) {
+func checkUpdateSource(ctx context.Context, options types.Options, cfg config.Store) (chk updateCheck) {
 	app, err := loadAppFromIndex(options, cfg)
 	if err != nil {
-		return "", false, err
+		return updateCheck{err: err}
 	}
-	if app == nil || app.Executable == "" {
-		return "", false, fmt.Errorf("%s is not installed", options.Executable)
+	if app.Executable == "" {
+		return updateCheck{err: fmt.Errorf("%s is not installed", options.Executable)}
 	}
 	normalizeSourceMetadata(app)
 
-	definitive := false
 	switch app.Source.Identifier {
 	case SourceGitHub, SourceAppmanIndex:
-		definitive = true
+		chk.definitive = true
 	case SourceDirectURL:
 		if _, _, ok := parseGitHubRepoFromURL(app.Source.Meta.Slug); !ok {
-			return "", false, errCannotCheck
+			return updateCheck{err: errCannotCheck}
 		}
 	default:
 		if hasUpd, _ := checkIfUpdateInformationExists(app.Filepath); hasUpd {
-			return "", false, errCannotCheck
+			return updateCheck{err: errCannotCheck}
 		}
 	}
 
 	asset, ver, err := checkForNewerVersion(ctx, app, options, cfg)
 	if err != nil {
-		return "", definitive, err
+		chk.err = err
+		return chk
 	}
 	if asset == nil {
-		return "", definitive, nil
+		return chk
 	}
-	if ver == "" {
-		ver = asset.Name
+	chk.app, chk.asset, chk.assetVer = app, asset, ver
+	chk.newVer = ver
+	if chk.newVer == "" {
+		chk.newVer = asset.Name
 	}
-	return ver, definitive, nil
+	return chk
 }
 
 // printUpgradeError prints an error under its row, wrapped and indented.
@@ -1189,6 +1250,7 @@ func finishPendingRow() {
 	fmt.Print("\r\033[2K")
 }
 
+// Update updates one installed app and prints the result.
 func Update(ctx context.Context, options types.Options, config config.Store) error {
 	app, err := update(ctx, options, config)
 	if err != nil {
@@ -1239,14 +1301,14 @@ func RemoveAndInstall(ctx context.Context, options types.InstallOptions, config 
 		// Best-effort: restore index JSON so the app is still visible to list/repair
 		if len(indexBackup) > 0 {
 			_ = os.MkdirAll(config.IndexStore, 0o755)
-			_ = os.WriteFile(indexPath, indexBackup, 0o644)
+			_ = helpers.WriteFileAtomic(indexPath, indexBackup, filePermPrivate)
 		}
 		return nil, fmt.Errorf("reinstall failed after removal: %w\n   Previous file was: %s\n   Restore: appman install %s",
 			err, oldFile, app.Executable)
 	}
 
 	// after installing, we need to resolve the name of the new app and reload from index
-	binDir := path.Join(xdg.Home, ".local", "bin")
+	binDir := binDirPath()
 	binFile := path.Join(binDir, app.Executable)
 	app.Filepath, err = filepath.EvalSymlinks(binFile)
 	if err != nil {
@@ -1300,7 +1362,7 @@ func UpdateInPlace(ctx context.Context, options types.InstallOptions, config con
 	}
 
 	// after installing, we need to resolve the name of the new app and reload from index
-	binDir := path.Join(xdg.Home, ".local", "bin")
+	binDir := binDirPath()
 	binFile := path.Join(binDir, app.Executable)
 	app.Filepath, err = filepath.EvalSymlinks(binFile)
 	if err != nil {
@@ -1433,7 +1495,7 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 		sourceChecked = true
 		if cerr == nil && asset != nil {
 			logger.Debugf("Source reports newer version for %s (%s) — using source update", app.Executable, ver)
-			return handleFallbackUpdate(ctx, options, config, app)
+			return applySourceUpdate(ctx, options, config, app, asset, ver)
 		}
 		// No newer version found via source API (respecting --pre flag).
 		// For GitHub/catalog apps, do NOT fall back to zsync — the embedded
@@ -1441,10 +1503,10 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 		// Only use zsync if explicitly requested via --use-au.
 		if !options.UseAppImageUpdate {
 			if cerr != nil {
-				logger.Debugf("Source check error for %s: %v", app.Executable, cerr)
-			} else {
-				logger.Debugf("No newer version via source for %s — skipping zsync (use --use-au to force)", app.Executable)
+				// Offline or rate limited is not "up to date".
+				return app, fmt.Errorf("check for updates: %w", cerr)
 			}
+			logger.Debugf("No newer version via source for %s — skipping zsync (use --with-au to force)", app.Executable)
 			return app, exceptions.ErrUpToDate
 		}
 	}
@@ -1582,41 +1644,48 @@ func loadAppFromIndex(options types.Options, config config.Store) (*AppImage, er
 	return app, nil
 }
 
+// handleFallbackUpdate checks the install source and updates when it has a
+// newer version.
 func handleFallbackUpdate(ctx context.Context, options types.Options, cfg config.Store, app *AppImage) (*AppImage, error) {
-	funcToApply := func(opts types.InstallOptions, c config.Store, a *AppImage) (*AppImage, error) {
-		return UpdateInPlace(ctx, opts, c, a)
-	}
-	if options.ForceRemove {
-		funcToApply = func(opts types.InstallOptions, c config.Store, a *AppImage) (*AppImage, error) {
-			return RemoveAndInstall(ctx, opts, c, a)
-		}
-	}
-
-	logger.Debug("This app has no update information embedded")
-
-	// First, check if there's actually a newer version available
-	latestAsset, latestVersion, err := checkForNewerVersion(ctx, app, options, cfg)
+	asset, version, err := checkForNewerVersion(ctx, app, options, cfg)
 	if err != nil {
 		return app, err
 	}
-	if latestAsset == nil {
-		// No newer version found
+	if asset == nil {
 		return app, exceptions.ErrUpToDate
 	}
+	return applySourceUpdate(ctx, options, cfg, app, asset, version)
+}
 
+// applySourceUpdate installs an asset found by checkForNewerVersion.
+func applySourceUpdate(ctx context.Context, options types.Options, cfg config.Store, app *AppImage, asset *types.AppmanDlAsset, version string) (*AppImage, error) {
 	// Refuse to install an asset that clearly belongs to a different application.
-	if latestAsset.Name != "" && app.Executable != "" {
-		if !assetBelongsToExecutable(latestAsset.Name, app.Executable) {
-			return app, fmt.Errorf(
-				"update for %s selected asset %q which does not match this app — aborted",
-				app.Executable, latestAsset.Name)
-		}
+	if asset.Name != "" && app.Executable != "" &&
+		!assetBelongsToExecutable(asset.Name, app.Executable) &&
+		!sameAssetFamily(asset.Name, app.Source.Meta.AssetName) {
+		return app, fmt.Errorf(
+			"update for %s selected asset %q which does not match this app — aborted",
+			app.Executable, asset.Name)
 	}
 
-	// Update the install options with the latest asset info
-	installOptions := buildInstallOptionsFromAsset(app, options, latestAsset, latestVersion)
+	installOptions := buildInstallOptionsFromAsset(app, options, asset, version)
+	if options.ForceRemove {
+		return RemoveAndInstall(ctx, installOptions, cfg, app)
+	}
+	return UpdateInPlace(ctx, installOptions, cfg, app)
+}
 
-	return funcToApply(installOptions, cfg, app)
+// sameAssetFamily reports whether two asset names start with the same word.
+// The app name can differ from the file name: neovim ships "nvim-linux-x86_64.appimage".
+func sameAssetFamily(a, b string) bool {
+	first := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if i := strings.IndexAny(s, "_-. "); i >= 0 {
+			s = s[:i]
+		}
+		return s
+	}
+	return first(a) != "" && first(a) == first(b)
 }
 
 // assetBelongsToExecutable reports whether an asset filename is for this executable.
@@ -1640,16 +1709,6 @@ func assetBelongsToExecutable(assetName, executable string) bool {
 		}
 	}
 	return false
-}
-
-func buildInstallOptions(app *AppImage, options types.Options, fromGithub bool) types.InstallOptions {
-	return types.InstallOptions{
-		Name:       app.Executable,
-		From:       app.Source.Meta.Slug,
-		Executable: strings.Trim(app.Executable, " "),
-		FromGithub: fromGithub,
-		Silent:     options.Silent,
-	}
 }
 
 // checkForNewerVersion checks if a newer version is available for the app.
@@ -1776,18 +1835,6 @@ func buildInstallOptionsFromAsset(app *AppImage, options types.Options, asset *t
 	return opts
 }
 
-func handleNoUpdateInfo(options types.Options, app *AppImage) (*AppImage, error) {
-	if options.Silent {
-		logger.Warnf("%s has no update information. "+
-			"Please ask the AppImage author to include update-information for the best experience. "+
-			"Skipping.", app.Filepath)
-
-		return nil, nil
-	}
-
-	return nil, errors.New("appimage has no update information")
-}
-
 func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.Store, app *AppImage) (*AppImage, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1796,6 +1843,7 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	// AppImageUpdate prints its own progress.
 	tui.BreakPending()
 
+	oldPath := app.Filepath
 	type zsyncOut struct {
 		path string
 		err  error
@@ -1808,7 +1856,7 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 			return
 		default:
 		}
-		updater, err := au.NewUpdaterFor(app.Filepath)
+		updater, err := au.NewUpdaterFor(oldPath)
 		if err != nil {
 			select {
 			case ch <- zsyncOut{err: err}:
@@ -1873,7 +1921,7 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	refreshVersionFromSource(app)
 
 	// Keep ~/.local/bin/<executable> pointing at the updated file (zsync may write a new path).
-	if err := createBinSymlink(types.InstallOptions{Executable: app.Executable}, config, newFileName); err != nil {
+	if _, err := createBinSymlink(types.InstallOptions{Executable: app.Executable, Silent: true}, config, newFileName); err != nil {
 		logger.Warnf("Failed to refresh bin symlink after zsync: %v", err)
 	}
 
@@ -1908,7 +1956,14 @@ func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.St
 	if err := validateUpdateApplied(nil, app, app.Version); err != nil {
 		return app, err
 	}
-	return saveUpdatedApp(app, config)
+	if err := writeIndexFile(app, types.InstallOptions{Executable: app.Executable}, config); err != nil {
+		return app, fmt.Errorf("write index: %w", err)
+	}
+	// zsync writes the new version next to the old one when the name changes.
+	if filepath.Clean(oldPath) != filepath.Clean(newFileName) && helpers.IsWithin(config.LocalStore, oldPath) {
+		_ = os.Remove(oldPath)
+	}
+	return app, nil
 }
 
 // appendHistoryUpdate appends an "update" event for the version that is now installed.
@@ -1936,25 +1991,6 @@ func appendHistoryUpdate(history []UpdateEntry, version, updatedAt, size string)
 		Size:      size,
 		Action:    HistoryActionUpdate,
 	})
-}
-
-func saveUpdatedApp(app *AppImage, config config.Store) (*AppImage, error) {
-	logger.Debug("Saving new index as JSON")
-
-	indexFile := path.Join(config.IndexStore, app.Executable) + ".json"
-
-	newIdxBytes, err := json.Marshal(*app)
-	if err != nil {
-		return app, fmt.Errorf("marshal index: %w", err)
-	}
-
-	logger.Debugf("Writing to %s", indexFile)
-
-	if err := os.WriteFile(indexFile, newIdxBytes, filePermPrivate); err != nil {
-		return app, fmt.Errorf("write index: %w", err)
-	}
-
-	return app, nil
 }
 
 // refreshVersionFromSource updates app.Version from GitHub latest release when possible.
@@ -1992,17 +2028,20 @@ func checkIfUpdateInformationExists(f string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("unable to open target %q: %w", f, err)
 	}
+	defer func() { _ = elfFile.Close() }()
 
+	// Section returns nil when the binary has no such section.
 	updInfo := elfFile.Section(".upd_info")
-
-	sectionData, err := updInfo.Data()
-	if err != nil {
+	if updInfo == nil {
 		return false, nil
 	}
 
-	strEnd := bytes.Index(sectionData, []byte("\000"))
+	sectionData, err := updInfo.Data()
+	if err != nil {
+		return false, nil //nolint:nilerr // unreadable update information means there is none to use
+	}
 
-	return updInfo != nil && strEnd != -1 && strEnd != 0, nil
+	return bytes.IndexByte(sectionData, 0) > 0, nil
 }
 
 // Remove uninstalls an AppImage and cleans up all associated system integration.
@@ -2019,13 +2058,8 @@ func checkIfUpdateInformationExists(f string) (bool, error) {
 //   - options: RemoveOptions specifying the executable name and optional inplace update paths.
 //   - config: The appman configuration containing store paths.
 //
-// Returns an error if xdg-desktop-menu is not found or if any cleanup step fails.
+// Returns an error if the index entry cannot be read.
 func Remove(options types.RemoveOptions, config config.Store) error {
-	// check for dependencies
-	if !commandExists("xdg-desktop-menu") {
-		return fmt.Errorf("could not find 'xdg-desktop-menu' on your system. Please refer to https://command-not-found.com/xdg-desktop-menu for more information")
-	}
-
 	app := &AppImage{}
 
 	indexFile, err := findIndexFile(config.IndexStore, options.Executable)
@@ -2075,21 +2109,19 @@ func Remove(options types.RemoveOptions, config config.Store) error {
 
 	if app.DesktopFile != "" {
 		logger.Debugf("Removing desktop file, %s", app.DesktopFile)
-		xdgDesktopMenuUninstall(app.DesktopFile)
+		if commandExists("xdg-desktop-menu") {
+			xdgDesktopMenuUninstall(app.DesktopFile)
+		}
 		_ = os.Remove(app.DesktopFile)
 	}
 
 	_ = bar.Add(1)
 
-	binDir := path.Join(xdg.Home, ".local", "bin")
-	binFile := path.Join(binDir, options.Executable)
-
-	if helpers.CheckIfFileExists(binFile) {
-		binAbsPath, err := filepath.EvalSymlinks(binFile)
-		if err == nil && strings.HasPrefix(binAbsPath, config.LocalStore) {
-			// this link points to config.LocalStore, where all AppImages are stored
-			// I guess we need to remove them, no asking and all
-			// make sure we remove the file first to prevent conflicts in future
+	// The index lookup ignores case, so use the recorded name, not the typed one.
+	executable := firstNonEmpty(app.Executable, options.Executable)
+	if helpers.ValidateAppName(executable) == nil {
+		binFile := path.Join(binDirPath(), executable)
+		if linkPointsInto(binFile, config.LocalStore) {
 			_ = os.Remove(binFile)
 		}
 	}
@@ -2275,8 +2307,6 @@ func parseFlexibleTime(s string) time.Time {
 	return helpers.ParseFlexibleTime(s)
 }
 
-// RepairOptions controls metadata repair for one or all apps.
-
 // lookupCatalogGitHubSlug finds a GitHub owner/repo for an app name from index.min.json.
 func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store) string {
 	name = strings.TrimSpace(strings.ToLower(name))
@@ -2320,6 +2350,7 @@ func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store)
 	return ""
 }
 
+// RepairOptions controls metadata repair for one or all apps.
 type RepairOptions struct {
 	Executable string // empty = all apps
 	FromGithub bool

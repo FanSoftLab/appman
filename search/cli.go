@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"appman/catalog"
 	"appman/config"
 	"appman/exceptions"
+	"appman/internal/httpx"
 	"appman/tui"
 	"appman/types"
 )
@@ -72,7 +74,11 @@ func WithCliOptions(mirror string, opts CliOptions) error {
 	if settings.OfficialEnabled {
 		official, err := fetchCatalog(mirror)
 		if err != nil {
-			return err
+			// Personal and remote catalogs are local files: search them anyway.
+			if mgr == nil || len(catalog.CollectSearchEntries(mgr.Paths, settings)) == 0 {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "%s  Official catalog is not available: %s\n", tui.Yellow("!"), sanitize.String(err.Error()))
 		}
 		apps = append(apps, official...)
 	}
@@ -197,7 +203,7 @@ func searchByName(mirror string, apps []types.AppmanIndex, name string) error {
 }
 
 // hintClient is shared by the hint lookups so they reuse connections.
-var hintClient = &http.Client{Timeout: 2500 * time.Millisecond}
+var hintClient = httpx.NewClient(2500 * time.Millisecond)
 
 // fetchHint gets version and size for the app card. The catalog and GitHub
 // are asked at the same time; the catalog answer wins when both have one.

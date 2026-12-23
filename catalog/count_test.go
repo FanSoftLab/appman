@@ -138,8 +138,7 @@ func TestCountDocumentFile(t *testing.T) {
 }
 
 func TestEnsurePersonalExists(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// First call - should create
 	err := EnsurePersonalExists(paths)
@@ -160,8 +159,7 @@ func TestEnsurePersonalExists(t *testing.T) {
 }
 
 func TestLocalCatalogAppCount(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Empty personal catalog
 	count, err := LocalCatalogAppCount(paths)
@@ -195,8 +193,7 @@ func TestLocalCatalogAppCount(t *testing.T) {
 }
 
 func TestWriteRemoteCatalogDoc(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	doc := Document{
 		Format:  FormatName,
@@ -239,8 +236,7 @@ func TestWriteRemoteCatalogDoc(t *testing.T) {
 }
 
 func TestWriteRemoteCatalogDocSanitizesID(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	doc := Document{
 		Format:  FormatName,

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"appman/internal/helpers"
 	"appman/internal/sanitize"
 	"encoding/json"
 	"fmt"
@@ -51,11 +52,7 @@ func SavePersonal(paths Paths, doc Document) error {
 		return err
 	}
 	data = append(data, '\n')
-	tmp := paths.PersonalFile + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, paths.PersonalFile)
+	return helpers.WriteFileAtomic(paths.PersonalFile, data, 0o644)
 }
 
 // PersonalAdd inserts or replaces an entry by id.

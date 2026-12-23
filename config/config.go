@@ -55,11 +55,7 @@ const (
 
 // PopulateDefaults fills XDG-compliant default paths and mirrors.
 func (store *Store) PopulateDefaults() error {
-	configDir, err := xdg.ConfigFile("appman")
-	if err != nil {
-		return fmt.Errorf("could not find XDG config path: %w", err)
-	}
-	configDir = filepath.Dir(configDir)
+	configDir := filepath.Join(xdg.ConfigHome, "appman")
 
 	localStore := DefaultLocalStore
 	if strings.HasPrefix(localStore, "~/") {
@@ -153,12 +149,9 @@ func (store *Store) write(configPath string) error {
 	}
 	data = append(data, '\n')
 
-	tmp := configPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// The file can hold a GitHub token: only the owner may read it.
+	if err := helpers.WriteFileAtomic(configPath, data, 0o600); err != nil {
 		return fmt.Errorf("write config: %w", err)
-	}
-	if err := os.Rename(tmp, configPath); err != nil {
-		return fmt.Errorf("replace config: %w", err)
 	}
 
 	logger.Debugf("Configuration written to %s", configPath)
@@ -211,6 +204,12 @@ func loadAppmanConfig(configPath string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if custom.GitHubToken != "" {
+		restrictPermissions(configPath)
+	}
+	for _, p := range []*string{&custom.LocalStore, &custom.IconStore, &custom.IndexStore, &custom.ApplicationStore} {
+		*p = ExpandHome(*p)
+	}
 	defStore.mergeNonEmpty(custom)
 	if custom.LocalStore != "" && custom.IndexStore == "" {
 		defStore.IndexStore = filepath.Join(defStore.LocalStore, "index")
@@ -220,6 +219,28 @@ func loadAppmanConfig(configPath string) (*Store, error) {
 	}
 	githubutil.SetConfigToken(defStore.GitHubToken)
 	return defStore, nil
+}
+
+// restrictPermissions removes group and other access from a config file with a
+// token. Older versions created it readable for everyone.
+func restrictPermissions(path string) {
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(path, 0o600); err != nil {
+			logger.Warnf("Cannot restrict access to %s: %v", path, err)
+		}
+	}
+}
+
+// ExpandHome replaces a leading "~" with the home directory.
+func ExpandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, path[1:])
 }
 
 // NewAppmanConfigInteractive prompts for settings and writes config JSON.

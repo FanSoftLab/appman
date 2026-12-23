@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"appman/internal/helpers"
 	"appman/internal/indexcache"
 	"context"
 	"encoding/json"
@@ -73,5 +74,5 @@ func WriteRemoteCatalogDoc(paths Paths, id string, doc Document) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "catalog.json"), append(raw, '\n'), 0o644)
+	return helpers.WriteFileAtomic(filepath.Join(dir, "catalog.json"), append(raw, '\n'), 0o644)
 }

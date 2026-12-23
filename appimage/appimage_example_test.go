@@ -22,7 +22,6 @@ package appimage
 func ExampleInstall() {
 	// This example requires network access to download from the catalog
 	_ = Install
-	// Output:
 	// (requires network)
 }
 
@@ -48,7 +47,6 @@ func ExampleInstall() {
 func ExampleUpdate() {
 	// This example requires an installed AppImage to update
 	_ = Update
-	// Output:
 	// (requires existing installation)
 }
 
@@ -70,7 +68,6 @@ func ExampleUpdate() {
 func ExampleUpgrade() {
 	// This example requires installed AppImages
 	_ = Upgrade
-	// Output:
 	// (requires existing installations)
 }
 
@@ -92,7 +89,6 @@ func ExampleUpgrade() {
 func ExampleRemove() {
 	// This example requires an installed AppImage to remove
 	_ = Remove
-	// Output:
 	// (requires existing installation)
 }
 
@@ -114,6 +110,5 @@ func ExampleRemove() {
 func ExampleList() {
 	// This example works without network but requires existing installations
 	_ = List
-	// Output:
 	// (requires existing installations)
 }

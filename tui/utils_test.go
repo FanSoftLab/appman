@@ -2,11 +2,14 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fatih/color"
 )
@@ -66,7 +69,7 @@ func TestDownloadFileWithProgressBar(t *testing.T) {
 	tempDir := t.TempDir()
 	dest := filepath.Join(tempDir, "test.AppImage")
 
-	err := DownloadFileWithProgressBar(server.URL, dest, "Test AppImage")
+	err := DownloadFileWithProgressBar(context.Background(), server.URL, dest, "Test AppImage")
 	if err != nil {
 		t.Fatalf("DownloadFileWithProgressBar failed: %v", err)
 	}
@@ -96,7 +99,7 @@ func TestDownloadFileWithProgressBarError(t *testing.T) {
 	tempDir := t.TempDir()
 	dest := filepath.Join(tempDir, "test.AppImage")
 
-	err := DownloadFileWithProgressBar(server.URL, dest, "Test AppImage")
+	err := DownloadFileWithProgressBar(context.Background(), server.URL, dest, "Test AppImage")
 	if err == nil {
 		t.Error("Expected error for 404 response")
 	}
@@ -109,7 +112,7 @@ func TestDownloadFileWithProgressBarInvalidURL(t *testing.T) {
 	tempDir := t.TempDir()
 	dest := filepath.Join(tempDir, "test.AppImage")
 
-	err := DownloadFileWithProgressBar("not-a-valid-url", dest, "Test")
+	err := DownloadFileWithProgressBar(context.Background(), "not-a-valid-url", dest, "Test")
 	if err == nil {
 		t.Error("Expected error for invalid URL")
 	}
@@ -120,8 +123,46 @@ func TestDownloadFileWithProgressBarNetworkError(t *testing.T) {
 	tempDir := t.TempDir()
 	dest := filepath.Join(tempDir, "test.AppImage")
 
-	err := DownloadFileWithProgressBar("http://localhost:9999/file", dest, "Test")
+	err := DownloadFileWithProgressBar(context.Background(), "http://localhost:9999/file", dest, "Test")
 	if err == nil {
 		t.Error("Expected error for connection refused")
+	}
+}
+
+func TestDownloadStalled(t *testing.T) {
+	prev := downloadIdleTimeout
+	downloadIdleTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { downloadIdleTimeout = prev })
+
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	err := DownloadFileWithProgressBar(context.Background(), server.URL, filepath.Join(t.TempDir(), "f"), "x")
+	if !errors.Is(err, errStalled) {
+		t.Errorf("err = %v, want errStalled", err)
+	}
+}
+
+func TestDownloadReplacesLongerFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("new"))
+	}))
+	t.Cleanup(server.Close)
+	dest := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(dest, []byte("much longer old content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := DownloadFileWithProgressBar(context.Background(), server.URL, dest, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dest); string(got) != "new" {
+		t.Errorf("old bytes left in file: %q", got)
 	}
 }

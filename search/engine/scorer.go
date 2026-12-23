@@ -9,11 +9,11 @@ import (
 
 // Scorer computes relevance scores for search results.
 type Scorer struct {
-	weights     ScoringWeights
-	index       *SearchIndex
-	useBM25     bool
-	k1          float64
-	b           float64
+	weights ScoringWeights
+	index   *SearchIndex
+	useBM25 bool
+	k1      float64
+	b       float64
 }
 
 // NewScorer creates a new scorer with the given weights and index.
@@ -155,7 +155,9 @@ func (s *Scorer) scoreField(entryIdx int, text, query, fieldName string, fieldWe
 
 	// Exact match (highest priority)
 	if text == query {
-		score := s.weights.ExactMatch * fieldWeight
+		// An exact match is also a prefix and a substring match. Without these
+		// parts "firefox" ranked below "Firefox Developer Edition".
+		score := (s.weights.ExactMatch + 1.5*s.weights.PrefixMatch + 1.5*s.weights.Substring) * fieldWeight
 		return score, []FieldMatch{{Field: fieldName, Score: score, MatchType: "exact"}}
 	}
 
@@ -182,7 +184,7 @@ func (s *Scorer) scoreField(entryIdx int, text, query, fieldName string, fieldWe
 			posBoost = 0.8
 		}
 		boost *= posBoost
-		
+
 		score := s.weights.Substring * fieldWeight * boost
 		totalScore += score
 		matches = append(matches, FieldMatch{Field: fieldName, Score: score, MatchType: "substring"})
@@ -285,8 +287,9 @@ func (s *Scorer) bm25Score(entryIdx int, query, fieldName string, fieldWeight fl
 			continue
 		}
 
-		// IDF: log((N - df + 0.5) / (df + 0.5))
-		idf := math.Log((N - df + 0.5) / (df + 0.5))
+		// The "1 +" keeps IDF positive: a word found in most entries must not
+		// lower the score of an entry that contains it.
+		idf := math.Log(1 + (N-df+0.5)/(df+0.5))
 
 		// Term frequency in this document (use precomputed per-doc frequencies)
 		var f float64
@@ -338,7 +341,7 @@ func (s *Scorer) fuzzyScore(entryIdx int, query string) (float64, []FieldMatch) 
 	if len(query) < 2 {
 		return 0, nil
 	}
-	
+
 	// Check name field with fuzzy matching (most important)
 	name := s.index.names[entryIdx]
 	if name != "" {
@@ -353,7 +356,7 @@ func (s *Scorer) fuzzyScore(entryIdx int, query string) (float64, []FieldMatch) 
 			}
 		}
 	}
-	
+
 	// Check ID field
 	id := s.index.ids[entryIdx]
 	if id != "" {
@@ -367,7 +370,7 @@ func (s *Scorer) fuzzyScore(entryIdx int, query string) (float64, []FieldMatch) 
 			}
 		}
 	}
-	
+
 	return 0, nil
 }
 
@@ -380,24 +383,24 @@ func LevenshteinDistance(a, b string) int {
 	if len(b) == 0 {
 		return len(a)
 	}
-	
+
 	// Ensure a is the shorter string for less memory
 	if len(a) > len(b) {
 		a, b = b, a
 	}
-	
+
 	// Convert to rune slices for proper Unicode handling
 	ar := []rune(a)
 	br := []rune(b)
-	
+
 	// Two-row DP
 	prev := make([]int, len(ar)+1)
 	curr := make([]int, len(ar)+1)
-	
+
 	for i := 0; i <= len(ar); i++ {
 		prev[i] = i
 	}
-	
+
 	for j := 1; j <= len(br); j++ {
 		curr[0] = j
 		bj := br[j-1]
@@ -414,7 +417,7 @@ func LevenshteinDistance(a, b string) int {
 		}
 		prev, curr = curr, prev
 	}
-	
+
 	return prev[len(ar)]
 }
 
@@ -443,7 +446,7 @@ func BitapSearch(text, pattern string, maxDist int) int {
 		// Fall back to Levenshtein for long patterns
 		return LevenshteinDistance(text, pattern)
 	}
-	
+
 	// For simplicity and correctness, fall back to Levenshtein for now
 	// A full Myers implementation would be more complex
 	return LevenshteinDistance(text, pattern)

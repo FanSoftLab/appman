@@ -36,8 +36,8 @@ func TestEnrichEntryFromGitHubValidation(t *testing.T) {
 	}{
 		{name: "nil entry", entry: nil, wantError: true},
 		{name: "not github", entry: &Entry{ID: "a", Source: Source{Type: "url", URL: "https://x"}}, wantError: true},
-		{name: "empty slug", entry: &Entry{ID: "a", Source: Source{Type: "github",Slug: ""}}, wantError: true},
-		{name: "bad slug", entry: &Entry{ID: "a", Source: Source{Type: "github",Slug: "noslash"}}, wantError: true},
+		{name: "empty slug", entry: &Entry{ID: "a", Source: Source{Type: "github", Slug: ""}}, wantError: true},
+		{name: "bad slug", entry: &Entry{ID: "a", Source: Source{Type: "github", Slug: "noslash"}}, wantError: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

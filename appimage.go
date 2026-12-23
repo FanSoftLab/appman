@@ -51,7 +51,7 @@ func installAppImageOptionsFromCLIContext(context *cli.Context) (types.InstallOp
 	}
 
 	if executable == "" {
-		logging.Logger.Debugf("Fallback executable name to appName, %s", appName)
+		logging.GetLogger().Debugf("Fallback executable name to appName, %s", appName)
 		executable = appName
 	}
 	if appName == "" {
@@ -78,8 +78,10 @@ func installAppImageOptionsFromCLIContext(context *cli.Context) (types.InstallOp
 		DoNotFilter:            context.Bool("no-filter"),
 		Silent:                 context.Bool("silent"),
 		SelectFirst:            context.Bool("select-first"),
+		Version:                strings.TrimSpace(context.String("version")),
+		SkipIntegrate:          context.Bool("no-integrate"),
 	}
-	logging.Logger.Debug(app)
+	logging.GetLogger().Debug(app)
 
 	return app, nil
 }

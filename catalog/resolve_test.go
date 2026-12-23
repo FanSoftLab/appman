@@ -9,8 +9,7 @@ import (
 )
 
 func TestResolve(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Create personal catalog with an app
 	personalDoc := Document{
@@ -169,8 +168,7 @@ func TestFindInDoc(t *testing.T) {
 }
 
 func TestCollectSearchEntries(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Create personal catalog
 	personalDoc := Document{
@@ -273,8 +271,7 @@ func TestCollectSearchEntries(t *testing.T) {
 }
 
 func TestCollectSearchEntriesDeduplication(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Create personal catalog with app
 	personalDoc := Document{

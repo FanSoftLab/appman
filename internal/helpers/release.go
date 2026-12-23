@@ -7,6 +7,7 @@ package helpers
 
 import (
 	"errors"
+	"sort"
 
 	"appman/types"
 )
@@ -23,6 +24,8 @@ func AppmanAssetNameArray(assets map[string]types.AppmanDlAsset) []string {
 	for i := range assets {
 		arr = append(arr, assets[i].Name)
 	}
+	// Map order is random; --select-first must always pick the same asset.
+	sort.Strings(arr)
 
 	return arr
 }

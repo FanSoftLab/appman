@@ -19,10 +19,10 @@ func NewSearchEngine(opts EngineOptions) *SearchEngine {
 	}
 
 	e := &SearchEngine{
-		opts:           opts,
-		cache:          cache,
-		queryExpander:  NewQueryExpander(),
-		analytics:      NewSearchAnalytics(),
+		opts:          opts,
+		cache:         cache,
+		queryExpander: NewQueryExpander(),
+		analytics:     NewSearchAnalytics(),
 	}
 
 	// Try to load from cache

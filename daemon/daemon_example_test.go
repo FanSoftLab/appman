@@ -22,6 +22,5 @@ func ExampleSync() {
 	// This example requires a running system with installed AppImages
 	// and blocks until SIGINT/SIGTERM
 	_ = Sync
-	// Output:
 	// (blocks until signal)
 }

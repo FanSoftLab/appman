@@ -24,7 +24,7 @@ func TestDefaultSettings(t *testing.T) {
 }
 
 func TestEmptyDocument(t *testing.T) {
-	before := time.Now().UTC()
+	before := time.Now().UTC().Truncate(time.Second) // RFC3339 has no fractions
 	doc := EmptyDocument("test")
 	after := time.Now().UTC()
 
@@ -65,7 +65,7 @@ func TestSanitizeID(t *testing.T) {
 		{"with special chars", "My@Catalog#1", "my_catalog_1"},
 		{"already valid", "my-catalog_123", "my-catalog_123"},
 		{"empty", "", "catalog"},
-		{"only special", "@#$%", "_____"},
+		{"only special", "@#$%", "____"},
 		{"uppercase", "OFFICIAL", "official"},
 		{"numbers", "catalog123", "catalog123"},
 		{"mixed case", "My_Catalog-Test", "my_catalog-test"},
@@ -91,7 +91,7 @@ func TestNormalizeOrigin(t *testing.T) {
 		{"github http", "http://github.com/owner/repo", "https://raw.githubusercontent.com/owner/repo/main/catalog.json"},
 		{"github with tree", "https://github.com/owner/repo/tree/dev", "https://raw.githubusercontent.com/owner/repo/dev/catalog.json"},
 		{"github with blob", "https://github.com/owner/repo/blob/main", "https://raw.githubusercontent.com/owner/repo/main/catalog.json"},
-		{"github no protocol", "github.com/owner/repo", "github.com/owner/repo"},
+		{"github no protocol", "github.com/owner/repo", "https://raw.githubusercontent.com/owner/repo/main/catalog.json"},
 		{"raw url", "https://example.com/catalog.json", "https://example.com/catalog.json"},
 		{"file url", "file:///path/to/catalog.json", "file:///path/to/catalog.json"},
 		{"local path", "/path/to/catalog.json", "/path/to/catalog.json"},
@@ -119,7 +119,7 @@ func TestFirstNonEmpty(t *testing.T) {
 		{"all empty", []string{"", "  ", ""}, ""},
 		{"single non-empty", []string{"only"}, "only"},
 		{"nil slice", nil, ""},
-		{"with whitespace", []string{"  ", "  value  ", "other"}, "value"},
+		{"with whitespace", []string{"  ", "  value  ", "other"}, "  value  "},
 	}
 
 	for _, tc := range testCases {

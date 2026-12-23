@@ -7,8 +7,7 @@ import (
 )
 
 func TestLoadSettings(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Test loading non-existent (should return defaults)
 	settings, err := LoadSettings(paths)
@@ -56,8 +55,7 @@ func TestLoadSettings(t *testing.T) {
 }
 
 func TestLoadSettingsNilRemotes(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Create settings file with nil remotes
 	settings := Settings{
@@ -82,8 +80,7 @@ func TestLoadSettingsNilRemotes(t *testing.T) {
 }
 
 func TestSaveSettings(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	settings := Settings{
 		OfficialEnabled: true,
@@ -111,8 +108,7 @@ func TestSaveSettings(t *testing.T) {
 }
 
 func TestSaveSettingsCreatesDir(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Ensure config dir doesn't exist
 	if _, err := os.Stat(paths.ConfigDir); err == nil {

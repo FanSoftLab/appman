@@ -12,7 +12,7 @@ APP_NAME="appman"
 VERSION="dev"
 COMMIT="unknown"
 BUILD_TIME="unknown"
-TARGET_OS="linux"
+readonly TARGET_OS="linux"
 TARGET_ARCH="amd64"
 OUTPUT_DIR="${PROJECT_ROOT}/dist"
 NO_CACHE=false
@@ -39,7 +39,6 @@ OPTIONS:
     -c, --commit COMMIT         Git commit hash (default: auto-detect from git)
     -t, --build-time TIME       Build timestamp (default: current UTC time)
     -o, --output-dir DIR        Output directory (default: ./dist)
-    --os OS                     Target OS: linux|darwin|windows (default: linux)
     --arch ARCH                 Target architecture: amd64|arm64 (default: amd64)
     --no-cache                  Build without Docker cache
     -h, --help                  Show this help message
@@ -53,7 +52,6 @@ parse_args() {
             -c|--commit) COMMIT="$2"; shift 2 ;;
             -t|--build-time) BUILD_TIME="$2"; shift 2 ;;
             -o|--output-dir) OUTPUT_DIR="$2"; shift 2 ;;
-            --os) TARGET_OS="$2"; shift 2 ;;
             --arch) TARGET_ARCH="$2"; shift 2 ;;
             --no-cache) NO_CACHE=true; shift ;;
             -h|--help) usage; exit 0 ;;
@@ -80,10 +78,7 @@ main() {
 
     local platform="${TARGET_OS}/${TARGET_ARCH}"
     local tag="appman:${VERSION}-${TARGET_OS}-${TARGET_ARCH}"
-    local ext=""
-    [[ "$TARGET_OS" = "windows" ]] && ext=".exe"
-    local binary_name="${APP_NAME}${ext}"
-    local output_binary="${OUTPUT_DIR}/${APP_NAME}-${TARGET_OS}-${TARGET_ARCH}${ext}"
+    local output_binary="${OUTPUT_DIR}/${APP_NAME}-${TARGET_OS}-${TARGET_ARCH}"
 
     log_info "Building ${APP_NAME} for ${platform}"
     log_info "Version: ${VERSION}, Commit: ${COMMIT}"
@@ -95,7 +90,6 @@ main() {
         --build-arg "VERSION=${VERSION}"
         --build-arg "COMMIT=${COMMIT}"
         --build-arg "BUILD_TIME=${BUILD_TIME}"
-        --build-arg "TARGETOS=${TARGET_OS}"
         --build-arg "TARGETARCH=${TARGET_ARCH}"
         --tag "$tag"
         --file "$DOCKERFILE"
@@ -108,10 +102,12 @@ main() {
     log_info "Extracting binary..."
     local container_id
     container_id=$(docker create "$tag")
-    docker cp "${container_id}:/app/${binary_name}" "$output_binary"
+    docker cp "${container_id}:/app/${APP_NAME}" "$output_binary"
     docker rm "$container_id" >/dev/null
 
     chmod +x "$output_binary"
+    # Licenses of the linked libraries require their texts next to the binary.
+    cp "$PROJECT_ROOT/LICENSE" "$PROJECT_ROOT/THIRD_PARTY_LICENSES.txt" "$OUTPUT_DIR/"
     ln -sf "$(basename "$output_binary")" "${OUTPUT_DIR}/${APP_NAME}"
 
     log_success "Binary: ${output_binary}"

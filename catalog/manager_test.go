@@ -15,6 +15,7 @@ func TestNewManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 	if manager == nil {
 		t.Fatal("NewManager returned nil manager")
 	}
@@ -41,6 +42,7 @@ func TestManagerSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Test Settings()
 	settings, err := manager.Settings()
@@ -62,6 +64,7 @@ func TestManagerSetOfficialEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Disable official
 	err = manager.SetOfficialEnabled(false)
@@ -98,6 +101,7 @@ func TestManagerSetPersonalEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Disable personal
 	err = manager.SetPersonalEnabled(false)
@@ -134,10 +138,11 @@ func TestManagerSetRemoteEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// First add a remote
 	paths := manager.Paths
-	origin := "https://example.com/catalog.json"
+	origin := testOrigin(t, "catalog.json")
 	_, err = AddRemote(paths, origin, "test-remote", true)
 	if err != nil {
 		t.Fatalf("AddRemote failed: %v", err)
@@ -175,6 +180,7 @@ func TestManagerSetRemoteEnabledNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	err = manager.SetRemoteEnabled("nonexistent", true)
 	if err == nil {
@@ -188,6 +194,7 @@ func TestManagerEnableDisable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Test Enable official
 	err = manager.Enable("official")
@@ -246,6 +253,7 @@ func TestManagerStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	rows, err := manager.Status()
 	if err != nil {
@@ -276,17 +284,18 @@ func TestManagerMoveRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Add multiple remotes
-	_, err = AddRemote(manager.Paths, "https://example.com/1.json", "remote1", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "1.json"), "remote1", true)
 	if err != nil {
 		t.Fatalf("AddRemote 1 failed: %v", err)
 	}
-	_, err = AddRemote(manager.Paths, "https://example.com/2.json", "remote2", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "2.json"), "remote2", true)
 	if err != nil {
 		t.Fatalf("AddRemote 2 failed: %v", err)
 	}
-	_, err = AddRemote(manager.Paths, "https://example.com/3.json", "remote3", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "3.json"), "remote3", true)
 	if err != nil {
 		t.Fatalf("AddRemote 3 failed: %v", err)
 	}
@@ -332,17 +341,18 @@ func TestManagerSetRemotePriority(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Add remotes
-	_, err = AddRemote(manager.Paths, "https://example.com/1.json", "remote1", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "1.json"), "remote1", true)
 	if err != nil {
 		t.Fatalf("AddRemote 1 failed: %v", err)
 	}
-	_, err = AddRemote(manager.Paths, "https://example.com/2.json", "remote2", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "2.json"), "remote2", true)
 	if err != nil {
 		t.Fatalf("AddRemote 2 failed: %v", err)
 	}
-	_, err = AddRemote(manager.Paths, "https://example.com/3.json", "remote3", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "3.json"), "remote3", true)
 	if err != nil {
 		t.Fatalf("AddRemote 3 failed: %v", err)
 	}
@@ -395,9 +405,10 @@ func TestManagerEditRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
+	manager.Paths = testPaths(t)
 
 	// Add a remote
-	_, err = AddRemote(manager.Paths, "https://example.com/catalog.json", "test-remote", true)
+	_, err = AddRemote(manager.Paths, testOrigin(t, "catalog.json"), "test-remote", true)
 	if err != nil {
 		t.Fatalf("AddRemote failed: %v", err)
 	}

@@ -9,6 +9,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"appman/internal/httpx"
 )
 
 // CheckIfOnline checks for internet connectivity by making an HTTP request to icanhazip.com.
@@ -28,11 +30,7 @@ func CheckIfOnline() bool {
 		return false
 	}
 
-	resp, err := (&http.Client{
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
+	resp, err := httpx.NewClient(5 * time.Second).Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 		return true

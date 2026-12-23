@@ -6,6 +6,7 @@
 package helpers
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,6 +35,11 @@ func CopyFile(src, dst string) (int64, error) {
 	src = filepath.Clean(src)
 	dst = filepath.Clean(dst)
 
+	// Opening dst truncates it: copying a file onto itself would destroy it.
+	if dstStat, err := os.Stat(dst); err == nil && os.SameFile(sourceFileStat, dstStat) {
+		return 0, fmt.Errorf("%s and %s are the same file", src, dst)
+	}
+
 	source, err := os.Open(src)
 	if err != nil {
 		return 0, err
@@ -46,11 +52,10 @@ func CopyFile(src, dst string) (int64, error) {
 		return 0, err
 	}
 
-	defer func() { _ = destination.Close() }()
-
 	nBytes, err := io.Copy(destination, source)
 
-	return nBytes, err
+	// Close reports delayed write errors, such as a full disk.
+	return nBytes, errors.Join(err, destination.Close())
 }
 
 // CheckIfFileExists checks if a file exists and is not a directory.

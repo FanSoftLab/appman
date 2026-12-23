@@ -112,12 +112,12 @@ type FieldMatch struct {
 
 // SearchResult contains the results of a search operation.
 type SearchResult struct {
-	Entries    []ScoredEntry
-	TotalHits     int
+	Entries   []ScoredEntry
+	TotalHits int
 	// CatalogTotal is the full catalog size (all indexed apps).
-	CatalogTotal  int
-	SearchTime time.Duration
-	FromCache  bool
+	CatalogTotal int
+	SearchTime   time.Duration
+	FromCache    bool
 }
 
 // Suggestion represents a single autocomplete suggestion.

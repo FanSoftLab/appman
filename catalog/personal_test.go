@@ -7,8 +7,7 @@ import (
 )
 
 func TestLoadPersonal(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Test loading non-existent (should return empty doc)
 	doc, err := LoadPersonal(paths)
@@ -54,8 +53,7 @@ func TestLoadPersonal(t *testing.T) {
 }
 
 func TestSavePersonal(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	doc := Document{
 		Format:  FormatName,
@@ -84,8 +82,7 @@ func TestSavePersonal(t *testing.T) {
 }
 
 func TestSavePersonalCreatesDir(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Ensure personal dir doesn't exist
 	if _, err := os.Stat(paths.PersonalDir); err == nil {
@@ -110,8 +107,7 @@ func TestSavePersonalCreatesDir(t *testing.T) {
 }
 
 func TestPersonalAdd(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Add first entry
 	entry := Entry{
@@ -170,8 +166,7 @@ func TestPersonalAdd(t *testing.T) {
 }
 
 func TestPersonalAddValidation(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Test missing ID and executable
 	entry := Entry{
@@ -215,8 +210,7 @@ func TestPersonalAddValidation(t *testing.T) {
 }
 
 func TestPersonalRemove(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Add entries
 	for i := 1; i <= 3; i++ {
@@ -275,8 +269,7 @@ func TestPersonalRemove(t *testing.T) {
 }
 
 func TestPersonalClear(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Add entries
 	for i := 1; i <= 3; i++ {
@@ -305,8 +298,7 @@ func TestPersonalClear(t *testing.T) {
 }
 
 func TestPersonalContains(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	entry := Entry{
 		ID: "app1", Name: "App 1", Executable: "app1",
@@ -348,8 +340,7 @@ func TestPersonalContains(t *testing.T) {
 }
 
 func TestPersonalEdit(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Add entry
 	entry := Entry{
@@ -419,8 +410,7 @@ func TestPersonalEdit(t *testing.T) {
 }
 
 func TestPersonalGet(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	entry := Entry{
 		ID: "app1", Name: "App 1", Executable: "app1",

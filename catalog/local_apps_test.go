@@ -36,8 +36,7 @@ func TestIsLocalOrigin(t *testing.T) {
 }
 
 func TestLoadCatalogApps(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Test personal catalog
 	personalDoc := Document{
@@ -104,8 +103,7 @@ func TestLoadCatalogApps(t *testing.T) {
 }
 
 func TestSaveCatalogApps(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Create a local remote catalog
 	remoteDir := remoteDir(paths, "local-remote")
@@ -126,7 +124,7 @@ func TestSaveCatalogApps(t *testing.T) {
 	// Create settings with local origin
 	settings := Settings{
 		Remotes: []RemoteMeta{
-			{ID: "local-remote", Name: "Local Remote", Origin: "/tmp/local/catalog.json", Enabled: true},
+			{ID: "local-remote", Name: "Local Remote", Origin: filepath.Join(t.TempDir(), "catalog.json"), Enabled: true},
 		},
 	}
 
@@ -154,8 +152,7 @@ func TestSaveCatalogApps(t *testing.T) {
 }
 
 func TestSaveCatalogAppsNotFound(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	settings := Settings{Remotes: []RemoteMeta{}}
 	doc := Document{Format: FormatName, Version: FormatVer, Apps: []Entry{}}
@@ -167,8 +164,7 @@ func TestSaveCatalogAppsNotFound(t *testing.T) {
 }
 
 func TestSaveCatalogAppsRemoteNotLocal(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	// Create a remote catalog with HTTP origin
 	remoteDir := remoteDir(paths, "http-remote")
@@ -205,8 +201,7 @@ func TestSaveCatalogAppsRemoteNotLocal(t *testing.T) {
 }
 
 func TestCatalogAddApp(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	settings := Settings{PersonalEnabled: true}
 
@@ -220,8 +215,7 @@ func TestCatalogAddApp(t *testing.T) {
 }
 
 func TestCatalogAddAppValidation(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	settings := Settings{PersonalEnabled: true}
 
@@ -239,8 +233,7 @@ func TestCatalogAddAppValidation(t *testing.T) {
 }
 
 func TestCatalogRemoveApp(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	settings := Settings{PersonalEnabled: true}
 
@@ -275,8 +268,7 @@ func TestCatalogRemoveApp(t *testing.T) {
 }
 
 func TestCatalogEditApp(t *testing.T) {
-	tempDir := t.TempDir()
-	paths, _ := ResolvePaths(tempDir)
+	paths := testPaths(t)
 
 	settings := Settings{PersonalEnabled: true}
 

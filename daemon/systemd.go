@@ -13,6 +13,11 @@ import (
 	"github.com/adrg/xdg"
 )
 
+// quoteUnitPath quotes a program path for ExecStart, where "%" and "$" are special.
+func quoteUnitPath(p string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`).Replace(p) + `"`
+}
+
 // installSystemdService creates and installs the systemd user service file for appmand.
 // https://github.com/probonopd/go-appimage/blob/23ad67c727fb762867fe96db06d600a7cdaf297d/src/appimaged/prerequisites.go#L463
 func installSystemdService() error {
@@ -54,15 +59,15 @@ func installSystemdService() error {
 	logger.Debugf("Found the self path to be at %s", self)
 	systemdService := []byte(`[Unit]
 Description=Appman Updater daemon
-After=syslog.target network.target
+After=network.target
 [Service]
 Type=simple
-ExecStart=` + self + ` daemon
+ExecStart=` + quoteUnitPath(self) + ` daemon
 LimitNOFILE=65536
 RestartSec=3
 Restart=always
-StandardOutput=syslog
-StandardError=syslog
+StandardOutput=journal
+StandardError=journal
 SyslogIdentifier=appmand
 Environment=LAUNCHED_BY_SYSTEMD=1
 [Install]
@@ -126,7 +131,9 @@ func SetupToRunThroughSystemd() error {
 func ensureServiceInstalled() error {
 	if _, err := os.Stat("/etc/systemd/user/appmand.service"); os.IsNotExist(err) {
 		log.Println("/etc/systemd/user/appmand.service does not exist")
-		return fmt.Errorf("install systemd service: %w", installSystemdService())
+		if err := installSystemdService(); err != nil {
+			return fmt.Errorf("install systemd service: %w", err)
+		}
 	}
 
 	return nil

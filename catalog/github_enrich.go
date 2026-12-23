@@ -132,6 +132,9 @@ func EnrichEntryFromGitHubOpts(ctx context.Context, entry *Entry, opts EnrichOpt
 	return nil
 }
 
+// refreshWorkers bounds parallel GitHub lookups.
+const refreshWorkers = 6
+
 // RefreshPersonalFromGitHub walks all personal catalog apps and force-enriches
 // metadata from GitHub. onEvent is optional and called after each app.
 func RefreshPersonalFromGitHub(ctx context.Context, paths Paths, onEvent func(RefreshEvent)) (updated, skipped, failed int, errs []string) {
@@ -139,6 +142,29 @@ func RefreshPersonalFromGitHub(ctx context.Context, paths Paths, onEvent func(Re
 	if err != nil {
 		return 0, 0, 1, []string{err.Error()}
 	}
+
+	// Requests run in parallel; results are reported in catalog order.
+	type result struct {
+		entry Entry
+		err   error
+	}
+	results := make([]chan result, len(doc.Apps))
+	slots := make(chan struct{}, refreshWorkers)
+	for i := range doc.Apps {
+		e := doc.Apps[i]
+		if e.Source.Type != "github" || strings.TrimSpace(e.Source.Slug) == "" {
+			continue
+		}
+		ch := make(chan result, 1)
+		results[i] = ch
+		go func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			err := EnrichEntryFromGitHubOpts(ctx, &e, EnrichOptions{Force: true})
+			ch <- result{e, err}
+		}()
+	}
+
 	changed := false
 	for i := range doc.Apps {
 		e := &doc.Apps[i]
@@ -151,7 +177,7 @@ func RefreshPersonalFromGitHub(ctx context.Context, paths Paths, onEvent func(Re
 		}
 		slug := e.Source.Slug
 
-		if e.Source.Type != "github" || strings.TrimSpace(slug) == "" {
+		if results[i] == nil {
 			skipped++
 			if onEvent != nil {
 				onEvent(RefreshEvent{Name: name, Status: "skipped", Error: "not a GitHub entry"})
@@ -159,16 +185,17 @@ func RefreshPersonalFromGitHub(ctx context.Context, paths Paths, onEvent func(Re
 			continue
 		}
 		before := *e
-		if err := EnrichEntryFromGitHubOpts(ctx, e, EnrichOptions{Force: true}); err != nil {
+		res := <-results[i]
+		if err := res.err; err != nil {
 			failed++
 			msg := err.Error()
 			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
-			*e = before
 			if onEvent != nil {
 				onEvent(RefreshEvent{Name: name, Slug: slug, Status: "failed", Error: msg})
 			}
 			continue
 		}
+		*e = res.entry
 		if entryMetaChanged(before, *e) {
 			updated++
 			changed = true
@@ -289,4 +316,3 @@ func FormatPersonalListLine(e Entry, nameWidth int) string {
 	}
 	return b.String()
 }
-

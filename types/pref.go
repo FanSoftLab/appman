@@ -44,9 +44,9 @@ type InstallOptions struct {
 
 // InstallResult holds the result of an AppImage installation including the asset and version metadata.
 type InstallResult struct {
-	Asset      AppmanDlAsset
-	Version    string
-	UpdatedAt  string
+	Asset     AppmanDlAsset
+	Version   string
+	UpdatedAt string
 }
 
 // ToRemoveOptions converts InstallOptions to RemoveOptions.

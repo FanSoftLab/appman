@@ -17,9 +17,9 @@ type SearchAnalytics struct {
 	queriesWithClicks uint64
 
 	// Performance metrics
-	totalSearchTime   time.Duration
-	cacheHits         uint64
-	cacheMisses       uint64
+	totalSearchTime time.Duration
+	cacheHits       uint64
+	cacheMisses     uint64
 
 	// Result quality metrics
 	avgResultsPerQuery float64

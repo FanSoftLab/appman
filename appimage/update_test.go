@@ -9,13 +9,13 @@ import (
 // TestIsNewerGitHubVersions tests version comparison for GitHub releases
 func TestIsNewerGitHubVersions(t *testing.T) {
 	tests := []struct {
-		name         string
-		currentVer   string
-		candidateVer string
-		currentDate  string
+		name          string
+		currentVer    string
+		candidateVer  string
+		currentDate   string
 		candidateDate string
-		force        bool
-		want         bool
+		force         bool
+		want          bool
 	}{
 		{
 			name:         "semver major update",
@@ -73,20 +73,20 @@ func TestIsNewerGitHubVersions(t *testing.T) {
 			want:         true,
 		},
 		{
-			name:           "dates used when versions equal",
-			currentVer:     "1.0.0",
-			candidateVer:   "1.0.0",
-			currentDate:    "2024-01-01T00:00:00Z",
-			candidateDate:  "2024-01-02T00:00:00Z",
-			want:           true,
+			name:          "dates used when versions equal",
+			currentVer:    "1.0.0",
+			candidateVer:  "1.0.0",
+			currentDate:   "2024-01-01T00:00:00Z",
+			candidateDate: "2024-01-02T00:00:00Z",
+			want:          true,
 		},
 		{
-			name:           "dates not used when version comparison is definitive",
-			currentVer:     "2.0.0",
-			candidateVer:   "1.0.0",
-			currentDate:    "2024-01-01T00:00:00Z",
-			candidateDate:  "2024-01-02T00:00:00Z",
-			want:           false, // CompareVersions returns 1 (a > b), dates not consulted
+			name:          "dates not used when version comparison is definitive",
+			currentVer:    "2.0.0",
+			candidateVer:  "1.0.0",
+			currentDate:   "2024-01-01T00:00:00Z",
+			candidateDate: "2024-01-02T00:00:00Z",
+			want:          false, // CompareVersions returns 1 (a > b), dates not consulted
 		},
 		{
 			name:         "empty current version",

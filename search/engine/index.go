@@ -2,10 +2,11 @@
 package engine
 
 import (
+	"sync"
 	"time"
 
-	"github.com/bits-and-blooms/bitset"
 	"appman/types"
+	"github.com/bits-and-blooms/bitset"
 )
 
 // SearchIndex is the main searchable index structure.
@@ -22,9 +23,10 @@ type SearchIndex struct {
 	links       [][]types.AppmanSource
 
 	// Index structures
-	ngramIndex       map[uint32][]uint32
-	categoryBitsets  map[string]*BitSet
-	idToIdx          map[string]int
+	ngramOnce       sync.Once
+	ngramIndex      map[uint32][]uint32 // read it with ngrams()
+	categoryBitsets map[string]*BitSet
+	idToIdx         map[string]int
 
 	// BM25 statistics for relevance scoring
 	// Term document frequencies per field
@@ -45,12 +47,23 @@ type SearchIndex struct {
 	categoryParents map[string]string   // child -> parent
 
 	// Metadata
-	entryCount  int
-	avgNameLen  int
-	avgIDLen    int
+	entryCount    int
+	avgNameLen    int
+	avgIDLen      int
 	avgSummaryLen int
-	version     string
-	builtAt     time.Time
+	version       string
+	builtAt       time.Time
+}
+
+// ngrams returns the trigram index and builds it on first use. Only
+// suggestions and CandidateSet need it, plain searches do not.
+func (idx *SearchIndex) ngrams() map[uint32][]uint32 {
+	idx.ngramOnce.Do(func() {
+		if idx.ngramIndex == nil {
+			idx.ngramIndex = BuildNgramIndex(idx.entries)
+		}
+	})
+	return idx.ngramIndex
 }
 
 // BitSet wraps github.com/bits-and-blooms/bitset for interface compatibility.

@@ -17,6 +17,5 @@ package search
 func ExampleWithCli() {
 	// This example requires network access and a TTY for interactive fuzzy finding
 	_ = WithCli
-	// Output:
 	// (requires network and TTY)
 }

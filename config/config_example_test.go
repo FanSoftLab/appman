@@ -1,20 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 )
-
-// ExampleNewAppmanDefaultConfig demonstrates creating a default configuration.
-func ExampleNewAppmanDefaultConfig() {
-	cfg, _ := NewAppmanDefaultConfig()
-	_ = cfg
-	// Output:
-	// cfg.LocalStore: /home/user/.local/applications
-	// cfg.IconStore: /home/user/.local/applications/icons
-	// cfg.IndexStore: /home/user/.local/applications/index
-	// cfg.Mirror: https://g.srev.in/get-appimage/%s/core.json
-}
 
 // ExampleNewAppmanConfig demonstrates loading configuration from a JSON file.
 func ExampleNewAppmanConfig() {
@@ -40,7 +30,9 @@ func ExampleNewAppmanConfig() {
 	if err != nil {
 		return
 	}
-	_ = cfg
+	fmt.Println("cfg.Mirror:", cfg.Mirror)
+	fmt.Println("cfg.LocalStore:", cfg.LocalStore)
+	fmt.Println("cfg.Integrate:", cfg.Integrate)
 	// Output:
 	// cfg.Mirror: https://custom.example.com/%s/core.json
 	// cfg.LocalStore: /custom/path

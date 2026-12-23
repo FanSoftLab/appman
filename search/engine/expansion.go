@@ -2,13 +2,14 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 )
 
 // QueryExpander handles query expansion with synonyms, aliases, and abbreviations.
 type QueryExpander struct {
-	synonyms      map[string][]string
-	abbreviations map[string]string
+	synonyms        map[string][]string
+	abbreviations   map[string]string
 	categoryAliases map[string][]string
 }
 
@@ -218,6 +219,24 @@ func (qe *QueryExpander) Expand(query string) []string {
 	}
 
 	return result
+}
+
+// Aliases returns other names for exactly this query, best first:
+// "k8s" gives "kubernetes". Unlike Expand it adds no loosely related terms.
+func (qe *QueryExpander) Aliases(query string) []string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var out []string
+	if full, ok := qe.abbreviations[q]; ok && full != q {
+		out = append(out, full)
+	}
+	var terms []string
+	for term, synonyms := range qe.synonyms {
+		if term != q && slices.Contains(synonyms, q) {
+			terms = append(terms, term)
+		}
+	}
+	slices.Sort(terms) // map order is random
+	return append(append(out, terms...), qe.synonyms[q]...)
 }
 
 // ExpandCategory expands a category filter with aliases.

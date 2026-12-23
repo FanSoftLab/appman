@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"appman/internal/helpers"
 )
 
 // LoadSettings reads catalogs.json or returns defaults.
@@ -11,6 +13,9 @@ func LoadSettings(paths Paths) (Settings, error) {
 	data, err := os.ReadFile(paths.SettingsFile)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if s, ok := migrateLegacySettings(paths); ok {
+				return s, nil
+			}
 			s := DefaultSettings()
 			_ = SaveSettings(paths, s)
 			return s, nil
@@ -38,11 +43,34 @@ func SaveSettings(paths Paths, s Settings) error {
 		return err
 	}
 	data = append(data, '\n')
-	tmp := paths.SettingsFile + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
+	return helpers.WriteFileAtomic(paths.SettingsFile, data, 0o644)
+}
+
+// migrateLegacySettings moves settings from the old location. The file name is
+// generic, so a file without appman's keys is left alone.
+func migrateLegacySettings(paths Paths) (Settings, bool) {
+	if paths.LegacySettingsFile == "" {
+		return Settings{}, false
 	}
-	return os.Rename(tmp, paths.SettingsFile)
+	data, err := os.ReadFile(paths.LegacySettingsFile)
+	if err != nil {
+		return Settings{}, false
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(data, &keys) != nil || keys["official_enabled"] == nil || keys["personal_enabled"] == nil {
+		return Settings{}, false
+	}
+	var s Settings
+	if json.Unmarshal(data, &s) != nil {
+		return Settings{}, false
+	}
+	if s.Remotes == nil {
+		s.Remotes = []RemoteMeta{}
+	}
+	if SaveSettings(paths, s) == nil {
+		_ = os.Remove(paths.LegacySettingsFile)
+	}
+	return s, true
 }
 
 // AnyEnabled reports whether at least one catalog source is enabled.

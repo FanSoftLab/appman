@@ -1,5 +1,7 @@
 package types
 
+import "fmt"
+
 // ExampleAppmanReleases_GetReleasesArray demonstrates getting release tags.
 func ExampleAppmanReleases_GetReleasesArray() {
 	releases := AppmanReleases{
@@ -10,7 +12,7 @@ func ExampleAppmanReleases_GetReleasesArray() {
 		},
 	}
 	tags := releases.GetReleasesArray()
-	_ = tags
+	fmt.Println(tags)
 	// Output:
 	// [v2.0.0 v1.5.0 v1.0.0]
 }
@@ -24,7 +26,7 @@ func ExampleAppmanReleases_GetLatestRelease() {
 		},
 	}
 	latest := releases.GetLatestRelease()
-	_ = latest
+	fmt.Println(latest)
 	// Output:
 	// v2.0.0
 }
@@ -47,7 +49,7 @@ func ExampleAppmanReleases_GetAssetsFromTag() {
 		return
 	}
 
-	_ = assets
+	fmt.Println(assets)
 	// Output:
 	// map[x86_64:{app-x86_64.AppImage https://example.com/app-x86_64.AppImage 50 MB}]
 }
@@ -60,7 +62,7 @@ func ExampleAppmanDlAsset_GetBaseName() {
 		Size:     "50 MB",
 	}
 	baseName := asset.GetBaseName()
-	_ = baseName
+	fmt.Println(baseName)
 	// Output:
 	// app-x86_64.AppImage
 }

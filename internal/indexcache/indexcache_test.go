@@ -22,7 +22,7 @@ func setup(t *testing.T) *time.Time {
 
 func resetMemo() {
 	mu.Lock()
-	memo = map[string][]byte{}
+	memo = map[string]memoEntry{}
 	mu.Unlock()
 }
 

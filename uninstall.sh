@@ -61,12 +61,32 @@ confirm() {
 	if [[ "$ASSUME_YES" == true ]]; then
 		return 0
 	fi
-	local ans
-	read -r -p "$msg [y/N] " ans
+	local ans=""
+	# With "curl | bash" stdin is this script, so ask on the terminal itself.
+	if ! { read -r -p "$msg [y/N] " ans </dev/tty; } 2>/dev/tty; then
+		return 1
+	fi
 	case "$ans" in
 		y|Y|yes|YES) return 0 ;;
 		*) return 1 ;;
 	esac
+}
+
+# Without a --purge flag, -y must not count as consent to delete data.
+confirm_unselected() {
+	[[ "$ASSUME_YES" != true ]] && confirm "$1"
+}
+
+# Refuse paths that hold more than appman data.
+safe_to_delete() {
+	local dir home
+	dir="$(realpath -m -- "$1")"
+	home="$(realpath -m -- "$HOME")"
+	case "$dir" in
+		/|/home|/usr|/usr/*|/etc|/etc/*|/var|/opt|/tmp|"$home/.local"|"$home/.local/bin"|"$home/.local/share"|"$home/.config") return 1 ;;
+	esac
+	# $HOME itself or one of its parents
+	[[ "$home/" != "$dir/"* ]]
 }
 
 while [[ $# -gt 0 ]]; do
@@ -149,6 +169,10 @@ if [[ -f "$CONFIG_JSON" ]]; then
 		[[ -n "$parsed" ]] && LOCAL_STORE="$parsed"
 	fi
 fi
+# shellcheck disable=SC2088 # config.json may hold a literal "~/"
+if [[ "$LOCAL_STORE" == "~/"* ]]; then
+	LOCAL_STORE="${HOME}/${LOCAL_STORE:2}"
+fi
 
 # --- config purge (always ask unless already decided with -y and flag) ---
 if [[ -d "$CONFIG_DIR" ]]; then
@@ -158,7 +182,7 @@ if [[ -d "$CONFIG_DIR" ]]; then
 			do_cfg=true
 		fi
 	else
-		if confirm "Also delete configuration ${CONFIG_DIR}? [not selected — say y to purge]"; then
+		if confirm_unselected "Also delete configuration ${CONFIG_DIR}? [not selected — say y to purge]"; then
 			do_cfg=true
 		fi
 	fi
@@ -180,11 +204,13 @@ if [[ -d "$LOCAL_STORE" ]]; then
 			do_data=true
 		fi
 	else
-		if confirm "Also delete AppImage data ${LOCAL_STORE}? [not selected — say y to purge]"; then
+		if confirm_unselected "Also delete AppImage data ${LOCAL_STORE}? [not selected — say y to purge]"; then
 			do_data=true
 		fi
 	fi
-	if [[ "$do_data" == true ]]; then
+	if [[ "$do_data" == true ]] && ! safe_to_delete "$LOCAL_STORE"; then
+		log_err "Refusing to delete ${LOCAL_STORE}: it holds more than appman data. Remove the apps manually."
+	elif [[ "$do_data" == true ]]; then
 		rm -rf "$LOCAL_STORE"
 		log_ok "Removed data: $LOCAL_STORE"
 	else

@@ -28,7 +28,7 @@ func getVersion() string {
 func main() {
 	app := buildApp()
 
-	err := app.Run(os.Args)
+	err := app.Run(reorderArgs(app, os.Args))
 	if err != nil {
 		handleCLIError(app, err)
 	}
@@ -70,9 +70,8 @@ func handleCLIError(app *cli.App, err error) {
 	errMsg := err.Error()
 
 	// User cancelled (Esc / Ctrl+C in interactive UI) — exit quietly, no leftover text
-	if errors.Is(err, exceptions.ErrInterrupt) ||
-		errors.Is(err, exceptions.ErrUserAborted) ||
-		isUserAbort(errMsg) {
+	// Match by type only: "update aborted: wrong asset" is a real failure.
+	if errors.Is(err, exceptions.ErrInterrupt) || errors.Is(err, exceptions.ErrUserAborted) {
 		logger.Debugf("User cancelled: %v", err)
 		os.Exit(0)
 	}
@@ -100,14 +99,6 @@ func handleCLIError(app *cli.App, err error) {
 		logger.Errorf("Command failed: %v", err)
 	}
 	os.Exit(1)
-}
-
-func isUserAbort(errMsg string) bool {
-	lower := strings.ToLower(errMsg)
-	return strings.Contains(lower, "abort") ||
-		strings.Contains(lower, "canceled") ||
-		strings.Contains(lower, "cancelled") ||
-		strings.Contains(lower, "interrupt")
 }
 
 func extractFlagName(errMsg string) string {

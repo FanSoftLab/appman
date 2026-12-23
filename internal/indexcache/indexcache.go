@@ -24,6 +24,8 @@ import (
 	"sync"
 	"time"
 
+	"appman/internal/helpers"
+	"appman/internal/httpx"
 	"github.com/adrg/xdg"
 )
 
@@ -41,13 +43,18 @@ type meta struct {
 	FetchedAt    time.Time `json:"fetched_at"`
 }
 
+type memoEntry struct {
+	data []byte
+	at   time.Time
+}
+
 var (
 	mu   sync.Mutex
-	memo = map[string][]byte{} // per process: one read per URL
+	memo = map[string]memoEntry{} // per process: one read per URL while fresh
 
 	// Dir is the cache directory. Tests may change it.
 	Dir    = filepath.Join(xdg.CacheHome, "appman")
-	client = &http.Client{Timeout: fetchTimeout}
+	client = httpx.NewClient(fetchTimeout)
 	now    = time.Now
 )
 
@@ -66,14 +73,15 @@ func Fetch(ctx context.Context, mirrorRoot string) ([]byte, error) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if data, ok := memo[target]; ok {
-		return data, nil
+	// The daemon runs for weeks, so entries in memory expire too.
+	if e, ok := memo[target]; ok && now().Sub(e.at) < freshFor {
+		return e.data, nil
 	}
 
 	dataPath, metaPath := paths(target)
 	cached, m := readCache(dataPath, metaPath, target)
 	if cached != nil && now().Sub(m.FetchedAt) < freshFor {
-		memo[target] = cached
+		memo[target] = memoEntry{cached, m.FetchedAt}
 		return cached, nil
 	}
 
@@ -81,13 +89,13 @@ func Fetch(ctx context.Context, mirrorRoot string) ([]byte, error) {
 	if err != nil {
 		if cached != nil {
 			// Offline or mirror down: a stale index is better than none.
-			memo[target] = cached
+			memo[target] = memoEntry{cached, now()}
 			return cached, nil
 		}
 		return nil, err
 	}
 	writeCache(dataPath, metaPath, data, newMeta)
-	memo[target] = data
+	memo[target] = memoEntry{data, now()}
 	return data, nil
 }
 
@@ -166,23 +174,7 @@ func writeCache(dataPath, metaPath string, data []byte, m meta) {
 	if err != nil {
 		return
 	}
-	if writeAtomic(dataPath, data) == nil {
-		_ = writeAtomic(metaPath, raw)
+	if helpers.WriteFileAtomic(dataPath, data, 0o600) == nil {
+		_ = helpers.WriteFileAtomic(metaPath, raw, 0o600)
 	}
-}
-
-func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

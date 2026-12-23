@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.2.0] - 2026-12-23
+
+### Changed
+- Replaced the `go-log` library, which has no license, with a small internal logger. Lines in
+  `appman.log` have a new format
+- Release files include `THIRD_PARTY_LICENSES.txt` with the full license texts of all libraries
+- Terminal output: one visual style for all commands (section titles, dim headers and rules,
+  hint lines with the next command). Shorter `appman --help`; details stay in `appman <command> --help`
+- `upgrade`: status column (`up to date` / `updated` / `failed`) is aligned; apps sorted by name
+- `info` and `catalog list` use the new layout; catalogs are listed in search order
+- Interactive search: highlighted cursor row, word-wrapped preview, `Home`/`End`, `Ctrl+U` clears the query
+
+### Removed
+- Windows and macOS builds: AppImages run only on Linux. `build.sh` no longer has the `--os` option
+
+### Security
+- App names from catalogs, import files and the command line are checked. A name such as `../../.bashrc`
+  could write outside the AppImage store
+- Files extracted from an AppImage can no longer point outside it through symlinks
+- `config.json` and `appman.log` are readable only by the owner. `config.json` can hold a GitHub token
+- The GitHub token is sent only to GitHub over https, also after a redirect
+- Redirects from https to http are refused; `http://` downloads show a warning
+- Updated dependencies and the Go toolchain with known vulnerabilities
+
+### Performance
+- Search no longer scores apps that cannot match, and builds its index faster
+- All requests share one connection pool; `upgrade` does not repeat the update check before a download
+- `catalog personal refresh` queries GitHub in parallel
+- `upgrade`: apps are checked in parallel (8 at a time), then only apps with an update are downloaded.
+  Checking 23 apps: 12.7 s → 1.6 s. A failed check is now reported as `failed`, not `up to date`
+- The catalog index (~1 MB) is cached in `~/.cache/appman` and revalidated with ETag after 10 minutes;
+  search and `catalog list` work offline with the last copy. `catalog list`: 207 ms → 16 ms
+- Search index builds 2× faster; `search --name`: 300 ms → 78 ms
+- App card (`appman search <name>`) asks the catalog and GitHub at the same time: ~1 s → 0.33 s
+
+### Fixed
+- `uninstall.sh -y` without `--purge-*` deleted the configuration and all AppImages. Through `curl | bash`
+  the script now asks on the terminal, and it refuses to delete a store path such as `$HOME`
+- Flags after the app name were ignored: `appman remove firefox --yes`, `appman update firefox --force`
+- `install --version` and `install --no-integrate` had no effect; `install --from URL` needed an app name
+- Failed installs and updates leave the installed version untouched and remove their partial files
+- Installing a file that is already in the store destroyed it
+- Cleanup of temporary files deleted real apps with names such as `tempo.AppImage`
+- `update` reported "up to date" when the update check failed
+- Crashes: AppImage without update information, missing index directory
+- One damaged index file no longer blocks `list`, `upgrade` and `export`
+- Two apps with the same file name, or from the same GitHub repository, no longer replace each other
+- A damaged personal catalog is no longer overwritten when an app is added
+- `catalogs.json` was written to `~/.config` instead of `~/.config/appman`; it is moved automatically
+- `daemon --install` always reported an error on the first run
+- Stalled downloads stop after 60 seconds without data; Ctrl+C removes the partial file
+- `import` uses the latest version when the pinned one is not available
+- `~` works in config paths
+- Apps whose file name differs from the app name (neovim: `nvim-linux-x86_64.appimage`) could not be updated
+- Interactive search: the title line was scrolled off the screen
+- Search: exact names rank first, and aliases such as `k8s`, `vs code` and `db` give results
+- **Security:** text from catalogs, GitHub and server errors is cleaned before it reaches the terminal.
+  A remote catalog could embed escape sequences that rewrite the screen, set the clipboard (OSC 52)
+  or hide a link target (OSC 8). Release and asset names in install prompts are cleaned too.
+- `upgrade --dry-run` downloaded and installed updates; it now only checks and reports
+  `available` / `up to date` / `failed`, without downloading
+- Misaligned table columns: colored text was measured with its ANSI codes
+- Interactive search: preview and footer lines no longer wrap and push the frame off screen
+- `upgrade`: the "checking" row is no longer erased over AppImageUpdate output
+
+## [v2.1.0] - 2026-11-17
+
 ### Added
 - **Application catalogs**: official (AppImage index), personal (local), and remote (URL / GitHub / file)
   - `appman catalog list|enable|disable|add|remove|update|edit|move|priority|import`
@@ -25,29 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update <appname>` updates a single app; `upgrade` updates all
 - Config path: `~/.config/appman/` (no `v2` suffix)
 - Default data directory: `~/.local/applications`
-- Terminal output: one visual style for all commands (section titles, dim headers and rules,
-  hint lines with the next command). Shorter `appman --help`; details stay in `appman <command> --help`
-- `upgrade`: status column (`up to date` / `updated` / `failed`) is aligned; apps sorted by name
-- `info` and `catalog list` use the new layout; catalogs are listed in search order
-- Interactive search: highlighted cursor row, word-wrapped preview, `Home`/`End`, `Ctrl+U` clears the query
-
-### Performance
-- `upgrade`: apps are checked in parallel (8 at a time), then only apps with an update are downloaded.
-  Checking 23 apps: 12.7 s → 1.6 s. A failed check is now reported as `failed`, not `up to date`
-- The catalog index (~1 MB) is cached in `~/.cache/appman` and revalidated with ETag after 10 minutes;
-  search and `catalog list` work offline with the last copy. `catalog list`: 207 ms → 16 ms
-- Search index builds 2× faster; `search --name`: 300 ms → 78 ms
-- App card (`appman search <name>`) asks the catalog and GitHub at the same time: ~1 s → 0.33 s
 
 ### Fixed
-- **Security:** text from catalogs, GitHub and server errors is cleaned before it reaches the terminal.
-  A remote catalog could embed escape sequences that rewrite the screen, set the clipboard (OSC 52)
-  or hide a link target (OSC 8). Release and asset names in install prompts are cleaned too.
-- `upgrade --dry-run` downloaded and installed updates; it now only checks and reports
-  `available` / `up to date` / `failed`, without downloading
-- Misaligned table columns: colored text was measured with its ANSI codes
-- Interactive search: preview and footer lines no longer wrap and push the frame off screen
-- `upgrade`: the "checking" row is no longer erased over AppImageUpdate output
 - Empty asset list panic after choosing a GitHub release without AppImages
 - Config key normalization (`AppImageSuffix` / `appimage_suffix`)
 - Treating `--github` as a download URL when flags are mis-ordered

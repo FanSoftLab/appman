@@ -9,9 +9,9 @@ package index
 
 import (
 	"context"
-	"net/http"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +23,6 @@ import (
 	"github.com/google/go-github/v31/github"
 	"golang.org/x/sync/singleflight"
 )
-
 
 // githubHTTPTimeout is the max time for a single GitHub API call.
 // Large repos (FreeCAD, etc.) can return huge release payloads — never hang forever.
@@ -52,7 +51,7 @@ func withGitHubTimeout(ctx context.Context) (context.Context, context.CancelFunc
 
 func getRelease(releases []*github.RepositoryRelease, tag string) *github.RepositoryRelease {
 	for i := range releases {
-		if *releases[i].TagName == tag {
+		if releases[i].GetTagName() == tag {
 			return releases[i]
 		}
 	}
@@ -62,7 +61,7 @@ func getRelease(releases []*github.RepositoryRelease, tag string) *github.Reposi
 
 func getAsset(assets []*github.ReleaseAsset, name string) *github.ReleaseAsset {
 	for i := range assets {
-		if *assets[i].Name == name {
+		if assets[i].GetName() == name {
 			return assets[i]
 		}
 	}
@@ -300,7 +299,9 @@ func GitHubFetchLatestRelease(ctx context.Context, slug, preferredAssetName stri
 // like FreeCAD that have hundreds of tags/releases.
 // Uses singleflight to deduplicate concurrent identical requests.
 func GitHubFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (types.InstallResult, error) {
-	sfKey := fmt.Sprintf("gh:%s:%s:%t", opts.Slug, opts.Tag, opts.AllowPrerelease)
+	// The result holds the chosen asset, so everything that affects the choice is
+	// part of the key: two apps can come from different assets of one repository.
+	sfKey := fmt.Sprintf("%q", []any{opts.Slug, opts.Tag, opts.AllowPrerelease, opts.PreferredAssetName, opts.AssetPattern})
 	resCh := sfGroup.DoChan(sfKey, func() (interface{}, error) {
 		return ghFetchLatestReleaseOpts(ctx, opts)
 	})
@@ -409,15 +410,15 @@ func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (typ
 		size = strconv.Itoa(*asset.Size/1_000_000) + " MB"
 	}
 
-	logger.Debugf("Selected asset %s from tag %s", *asset.Name, *release.TagName)
+	logger.Debugf("Selected asset %s from tag %s", asset.GetName(), release.GetTagName())
 
 	return types.InstallResult{
 		Asset: types.AppmanDlAsset{
-			Name:     *asset.Name,
-			Download: *asset.BrowserDownloadURL,
+			Name:     asset.GetName(),
+			Download: asset.GetBrowserDownloadURL(),
 			Size:     size,
 		},
-		Version:   *release.TagName,
+		Version:   release.GetTagName(),
 		UpdatedAt: publishedAt,
 	}, nil
 }
@@ -441,8 +442,9 @@ func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (typ
 // no AppImage assets, or the user cancels.
 func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions, _ config.Store) (types.InstallResult, error) {
 	// Non-interactive path: pick latest release + best arch/preferred asset automatically
-	if options.Silent || options.SelectFirst {
-		return GitHubFetchLatestRelease(ctx, options.From, "")
+	// A requested version needs no release prompt either.
+	if options.Silent || options.SelectFirst || options.Version != "" {
+		return GitHubFetchLatestReleaseOpts(ctx, GitHubFetchOptions{Slug: options.From, Tag: options.Version})
 	}
 
 	logger.Debugf("Creating github client")
@@ -465,7 +467,7 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 	var tags []string
 	for k := range releases {
-		tags = append(tags, *releases[k].TagName)
+		tags = append(tags, releases[k].GetTagName())
 	}
 
 	if len(tags) == 0 {
@@ -534,7 +536,7 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 			// get the asset from the map, based on the filename
 			assetGitHub := getAsset(release.Assets, assetsUserResponse)
 			if assetGitHub == nil {
-				return types.InstallResult{}, err
+				return types.InstallResult{}, errors.New("selected asset is not in the release")
 			}
 
 			// Get the published date from the release
@@ -545,9 +547,9 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 			return types.InstallResult{
 				Asset: types.AppmanDlAsset{
-					Name:     *assetGitHub.Name,
-					Download: *assetGitHub.BrowserDownloadURL,
-					Size:     strconv.Itoa(*assetGitHub.Size/1_000_000) + " MB",
+					Name:     assetGitHub.GetName(),
+					Download: assetGitHub.GetBrowserDownloadURL(),
+					Size:     strconv.Itoa(assetGitHub.GetSize()/1_000_000) + " MB",
 				},
 				Version:   releaseUserResponse,
 				UpdatedAt: publishedAt,

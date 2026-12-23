@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"runtime"
@@ -23,6 +22,7 @@ import (
 	"appman/exceptions"
 	"appman/internal/githubutil"
 	"appman/internal/helpers"
+	"appman/internal/httpx"
 	"appman/search"
 	"appman/tui"
 	"appman/types"
@@ -33,7 +33,7 @@ func installAppImageCliContextWrapper(context *cli.Context) error {
 	appName := context.Args().First()
 
 	// do not continue if we couldn't find the appname
-	if appName == "" && !context.Bool("github") {
+	if appName == "" && context.String("from") == "" && !context.Bool("github") {
 		fmt.Printf("%s  Cannot install: app name is required.\n   Example: appman install firefox\n", tui.Red("✗"))
 		return nil
 	}
@@ -310,17 +310,20 @@ func setConfigValue(configPath, keyValue string) error {
 	// Update the specific field
 	switch key {
 	case "mirror":
+		if !strings.Contains(value, "%s") {
+			return errors.New("mirror must contain %s where the app name goes")
+		}
 		cfg.Mirror = value
 	case "mirrorroot", "mirror_root":
 		cfg.MirrorRoot = value
 	case "localstore", "local_store":
-		cfg.LocalStore = value
+		cfg.LocalStore = config.ExpandHome(value)
 	case "iconstore", "icon_store":
-		cfg.IconStore = value
+		cfg.IconStore = config.ExpandHome(value)
 	case "indexstore", "index_store":
-		cfg.IndexStore = value
+		cfg.IndexStore = config.ExpandHome(value)
 	case "applicationstore", "application_store":
-		cfg.ApplicationStore = value
+		cfg.ApplicationStore = config.ExpandHome(value)
 	case "customicontheme", "custom_icon_theme":
 		cfg.CustomIconTheme = value == "true" || value == "1" || value == "yes"
 	case "integrate":
@@ -387,7 +390,7 @@ func daemonCliContextWrapper(context *cli.Context) error {
 	}
 
 	daemon.Sync(func() ([]string, error) {
-		return appimage.Upgrade(context.Context, *appmanConfig, true, context.Bool("dry-run") || context.Bool("check"))
+		return appimage.Upgrade(context.Context, *appmanConfig, true, false)
 	})
 
 	return nil
@@ -433,19 +436,14 @@ func fetchLatestVersion(ctx stdctx.Context, url string) (string, error) {
 		return "", fmt.Errorf("create request: %w", err)
 	}
 
-	r, err := (&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
+	r, err := httpx.NewClient(30 * time.Second).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("execute request: %w", err)
 	}
 
 	defer func() { _ = r.Body.Close() }()
 
-	newVersionBytes, err := io.ReadAll(r.Body)
+	newVersionBytes, err := httpx.ReadAll(r.Body, 1<<20)
 	if err != nil {
 		return "", fmt.Errorf("read response: %w", err)
 	}
@@ -465,7 +463,7 @@ func confirmDownload() bool {
 	return confirmDownload
 }
 
-func performSelfUpdate(_ stdctx.Context, ex, _ string) error {
+func performSelfUpdate(ctx stdctx.Context, ex, _ string) error {
 	arch := runtime.GOARCH
 	updateURL := fmt.Sprintf("%s/appman-%s", DefaultUpdateURLPrefix, arch)
 
@@ -476,14 +474,9 @@ func performSelfUpdate(_ stdctx.Context, ex, _ string) error {
 		return fmt.Errorf("temp file %s already exists", tempDestination)
 	}
 
-	err := tui.DownloadFileWithProgressBar(updateURL, tempDestination, "appman")
+	err := tui.DownloadFileWithProgressBar(ctx, updateURL, tempDestination, "appman")
 	if err != nil {
 		return fmt.Errorf("download update: %w", err)
-	}
-
-	err = os.Remove(ex)
-	if err != nil {
-		return fmt.Errorf("remove old executable: %w", err)
 	}
 
 	err = os.Rename(tempDestination, ex)
@@ -934,6 +927,14 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 		}
 
 		err := appimage.Install(context.Context, opts, *appmanConfig)
+		if err != nil && !isCancelled(err) && opts.Version != "" && entry.Source != appimage.SourceDirectURL {
+			fmt.Printf("   %s  %s\n   Trying the latest version…\n", tui.Yellow("!"), sanitize.String(err.Error()))
+			opts.Version = ""
+			err = appimage.Install(context.Context, opts, *appmanConfig)
+		}
+		if isCancelled(err) {
+			return err
+		}
 		if err != nil {
 			// Catalog miss → try as plain name once more without github
 			if opts.FromGithub {
@@ -962,6 +963,10 @@ func importAppImageCliContextWrapper(context *cli.Context) error {
 		return fmt.Errorf("%d app(s) failed to install", fail)
 	}
 	return nil
+}
+
+func isCancelled(err error) bool {
+	return errors.Is(err, exceptions.ErrInterrupt) || errors.Is(err, exceptions.ErrUserAborted)
 }
 
 // ── Catalog commands ─────────────────────────────────────────
@@ -1295,12 +1300,12 @@ func catalogPersonalRefreshCli(c *cli.Context) error {
 		fmt.Printf("%s  No GitHub token — unauthenticated limit is low (~60 req/h).\n", tui.Yellow("!"))
 		fmt.Printf("   export GITHUB_TOKEN=ghp_…   (or GH_TOKEN / APPMAN_GITHUB_TOKEN)\n\n")
 	} else {
-		fmt.Printf("%s  Using GitHub token from environment\n", tui.Green("✓"))
+		fmt.Printf("%s  Using GitHub token (%s)\n", tui.Green("✓"), githubutil.TokenSource())
 	}
 
 	tui.Section("Refreshing personal catalog", "from GitHub")
 
-	updated, skipped, failed, _ := catalog.RefreshPersonalFromGitHub(stdctx.Background(), m.Paths, func(ev catalog.RefreshEvent) {
+	updated, skipped, failed, _ := catalog.RefreshPersonalFromGitHub(c.Context, m.Paths, func(ev catalog.RefreshEvent) {
 		sanitize.Struct(&ev)
 		switch ev.Status {
 		case "updated":

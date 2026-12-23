@@ -1,10 +1,11 @@
 package catalog
 
 import (
+	"appman/internal/helpers"
+	"appman/internal/httpx"
 	"appman/internal/sanitize"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,21 +72,15 @@ func FetchDocument(origin string) (Document, error) {
 		// local path
 		data, err = os.ReadFile(origin)
 	} else {
-		client := &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				MaxIdleConnsPerHost: 100,
-			},
-		}
-		resp, e := client.Get(origin)
+		resp, e := httpx.NewClient(30 * time.Second).Get(origin)
 		if e != nil {
 			return Document{}, e
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return Document{}, fmt.Errorf("fetch %s: HTTP %d", origin, resp.StatusCode)
 		}
-		data, err = io.ReadAll(resp.Body)
+		data, err = httpx.ReadAll(resp.Body, httpx.MaxDocumentSize)
 	}
 	if err != nil {
 		return Document{}, err
@@ -122,6 +117,10 @@ func AddRemote(paths Paths, origin, name string, enabled bool) (RemoteMeta, erro
 		}
 	}
 	id = sanitizeID(id)
+	if id == IDOfficial || id == IDPersonal {
+		// "catalog disable personal" must not become ambiguous.
+		id = "remote-" + id
+	}
 
 	dir := remoteDir(paths, id)
 	if err := ensureDir(dir); err != nil {
@@ -130,7 +129,7 @@ func AddRemote(paths Paths, origin, name string, enabled bool) (RemoteMeta, erro
 	// save catalog copy
 	raw, _ := json.MarshalIndent(doc, "", "  ")
 	raw = append(raw, '\n')
-	if err := os.WriteFile(filepath.Join(dir, "catalog.json"), raw, 0o644); err != nil {
+	if err := helpers.WriteFileAtomic(filepath.Join(dir, "catalog.json"), raw, 0o644); err != nil {
 		return RemoteMeta{}, err
 	}
 
@@ -195,6 +194,7 @@ func RemoveRemote(paths Paths, id string) error {
 
 // UpdateRemote re-fetches a remote catalog.
 func UpdateRemote(paths Paths, id string) error {
+	id = sanitizeID(id)
 	s, err := LoadSettings(paths)
 	if err != nil {
 		return err
@@ -216,7 +216,7 @@ func UpdateRemote(paths Paths, id string) error {
 	dir := remoteDir(paths, id)
 	_ = ensureDir(dir)
 	raw, _ := json.MarshalIndent(doc, "", "  ")
-	if err := os.WriteFile(filepath.Join(dir, "catalog.json"), append(raw, '\n'), 0o644); err != nil {
+	if err := helpers.WriteFileAtomic(filepath.Join(dir, "catalog.json"), append(raw, '\n'), 0o644); err != nil {
 		return err
 	}
 	meta.ImportedAt = time.Now().UTC().Format(time.RFC3339)

@@ -8,19 +8,19 @@
 package index
 
 import (
-	"strings"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"appman/config"
 	"appman/internal/helpers"
+	"appman/internal/httpx"
 	"appman/tui"
 	"appman/types"
 	"github.com/buger/jsonparser"
@@ -55,8 +55,11 @@ func GetAppmanReleases(ctx context.Context, executable string, config config.Sto
 	return appmanReleases, nil
 }
 
+// errNoCandidate means the catalog has no release data for the app.
+var errNoCandidate = errors.New("this app does not provide any candidate for installation")
+
 func buildMirrorURL(mirror, executable string) string {
-	return fmt.Sprintf(mirror, executable)
+	return strings.ReplaceAll(mirror, "%s", url.PathEscape(executable))
 }
 
 func fetchReleaseData(ctx context.Context, targetURL string) ([]byte, error) {
@@ -76,19 +79,21 @@ func fetchReleaseData(ctx context.Context, targetURL string) ([]byte, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := (&http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 100,
-		},
-	}).Do(req)
+	resp, err := httpx.NewClient(30 * time.Second).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
-	return io.ReadAll(resp.Body)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return httpx.ReadAll(resp.Body, httpx.MaxDocumentSize)
+	case http.StatusNotFound:
+		return nil, errNoCandidate
+	default:
+		return nil, fmt.Errorf("catalog returned HTTP %d", resp.StatusCode)
+	}
 }
 
 func parseReleaseData(body []byte) (*types.AppmanReleases, error) {
@@ -97,12 +102,12 @@ func parseReleaseData(body []byte) (*types.AppmanReleases, error) {
 	// Mirror sometimes returns the JSON literal false when core.json is missing.
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" || trimmed == "false" || trimmed == "null" {
-		return nil, errors.New("this app does not provide any candidate for installation")
+		return nil, errNoCandidate
 	}
 
 	owner, err := jsonparser.GetString(body, "owner")
 	if err != nil {
-		return nil, errors.New("this app does not provide any candidate for installation")
+		return nil, errNoCandidate
 	}
 
 	appmanReleases.Author = owner
@@ -209,6 +214,17 @@ func getBool(data []byte, key string) (bool, error) {
 	return jsonparser.GetBoolean(data, key)
 }
 
+// matchTag finds version in tags, with or without a leading "v".
+func matchTag(tags []string, version string) string {
+	want := strings.TrimPrefix(strings.ToLower(version), "v")
+	for _, t := range tags {
+		if strings.TrimPrefix(strings.ToLower(t), "v") == want {
+			return t
+		}
+	}
+	return ""
+}
+
 // AppmanSurveyUserReleases fetches releases from the Appman catalog and prompts the user to select
 // a version and architecture-specific asset. It handles the full interactive flow:
 //  1. Fetch all releases from the Appman catalog
@@ -231,10 +247,19 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		return types.InstallResult{}, err
 	}
 
+	tags := releases.GetReleasesArray()
+	if options.Version != "" {
+		tag := matchTag(tags, options.Version)
+		if tag == "" {
+			return types.InstallResult{}, fmt.Errorf("version %q is not in the catalog", options.Version)
+		}
+		tags = []string{tag}
+	}
+
 	// let the user decide which version to install
 	releaseUserResponse, err := helpers.InteractiveSurvey(helpers.InteractiveSurveyOptions{
 		Classifier: "release",
-		Array:      releases.GetReleasesArray(),
+		Array:      tags,
 		Default:    releases.GetLatestRelease(),
 		Options:    options,
 	})
@@ -252,7 +277,7 @@ func AppmanSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 	logger.Debugf("Running on GOARCH: %s", runtime.GOARCH)
 
-	filteredAssets := make(map[string]types.AppmanDlAsset)
+	var filteredAssets map[string]types.AppmanDlAsset
 
 	if options.DoNotFilter {
 		logger.Debug("Explicitly not filtering")

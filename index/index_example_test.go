@@ -1,9 +1,5 @@
 package index
 
-import (
-
-)
-
 // ExampleGetAppmanReleases demonstrates fetching release metadata from the Appman catalog.
 // It retrieves all releases for an application including version tags, assets, and metadata.
 //
@@ -26,7 +22,6 @@ import (
 func ExampleGetAppmanReleases() {
 	// This example requires network access to the Appman catalog
 	_ = GetAppmanReleases
-	// Output:
 	// (requires network)
 }
 
@@ -51,7 +46,6 @@ func ExampleGetAppmanReleases() {
 func ExampleAppmanSurveyUserReleases() {
 	// This example requires network access and TTY for interactive prompts
 	_ = AppmanSurveyUserReleases
-	// Output:
 	// (requires network and TTY)
 }
 
@@ -76,6 +70,5 @@ func ExampleAppmanSurveyUserReleases() {
 func ExampleGitHubSurveyUserReleases() {
 	// This example requires network access to GitHub API and TTY for interactive prompts
 	_ = GitHubSurveyUserReleases
-	// Output:
 	// (requires network and TTY)
 }
