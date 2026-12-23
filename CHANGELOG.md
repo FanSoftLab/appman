@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `xdg-desktop-menu` is no longer necessary: appman writes the menu entry itself
+
+### Fixed
+- An installed app no longer becomes the default for its file types. `xdg-desktop-menu` added each app
+  to `~/.local/share/applications/defaults.list`. Existing lines in that file stay
+- `remove` deletes the menu entry also when the index does not name it, and keeps an entry with the same
+  name that appman did not make
+- `remove` reports files that it cannot delete and keeps the app in the list, so you can try again
+- A failed install no longer leaves a menu entry behind
+
 ## [v2.2.0] - 2026-12-23
 
 ### Changed

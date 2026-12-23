@@ -374,16 +374,11 @@ func desktopExec(p string) string {
 // ProcessDesktopFile extracts the desktop file, adds appimage
 // specific keys, and updates them.
 func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
-	// These cases need neither xdg-utils nor a .desktop file in the AppImage.
+	// These cases do not need a .desktop file in the AppImage.
 	if cfg.Integrate == config.IntegrateNever || (appimage.skipIntegratePrompt && !appimage.forceIntegrate) {
 		appimage.Integrated = false
 		appimage.DesktopFile = ""
 		return nil
-	}
-
-	// check if dependencies are present
-	if !commandExists("xdg-desktop-menu") {
-		return fmt.Errorf("could not find 'xdg-desktop-menu' on your system. Please refer to https://command-not-found.com/xdg-desktop-menu for more information")
 	}
 
 	ini.PrettyFormat = false
@@ -450,7 +445,7 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	appimage.Integrated = true
 
 	appImageIcon := desktopEntry.Key("Icon").String()
-	desktopEntry.Key("X-Appman-Id").SetValue(appimage.Executable)
+	desktopEntry.Key(appmanIDKey).SetValue(appimage.Executable)
 
 	if cfg.CustomIconTheme || appimage.IconPath == "" {
 		desktopEntry.Key("Icon").SetValue(appImageIcon)
@@ -487,9 +482,11 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 
 	appimage.DesktopFile = targetDesktopFile
 
-	xdgDesktopMenuInstall(targetDesktopFile)
+	if err := installMenuEntry(targetDesktopFile, appimage.Executable); err != nil {
+		return err
+	}
 
 	// and they completed, happily ever after
-	logger.Debugf("Desktop file successfully written to %s, and installed with 'xdg-desktop-menu'", targetDesktopFile)
+	logger.Debugf("Desktop file successfully written to %s and added to the application menu", targetDesktopFile)
 	return nil
 }

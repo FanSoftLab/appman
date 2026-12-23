@@ -72,30 +72,6 @@ func commandExists(command string) bool {
 	return err == nil
 }
 
-func xdgDesktopMenuInstall(targetDesktopFile string) {
-	cmd := exec.Command("xdg-desktop-menu", "install", targetDesktopFile, "--novendor")
-	cmd.Stderr = os.Stderr
-	cmd.Stdout = os.Stdout
-
-	err := cmd.Run()
-	if err != nil {
-		logger.Warnf("Failed to run xdg-desktop-menu, %s", err)
-		return
-	}
-}
-
-func xdgDesktopMenuUninstall(targetDesktopFile string) {
-	cmd := exec.Command("xdg-desktop-menu", "uninstall", targetDesktopFile, "--novendor")
-	cmd.Stderr = os.Stderr
-	cmd.Stdout = os.Stdout
-
-	err := cmd.Run()
-	if err != nil {
-		logger.Warnf("Failed to run xdg-desktop-menu, %s", err)
-		return
-	}
-}
-
 // List returns the installed AppImages with their metadata.
 //
 // A damaged index file is reported on stderr and skipped, so one bad file
@@ -286,7 +262,14 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 	if !options.UpdateInplace {
 		created = append(created, app.IconPath, app.IconPathHicolor)
 	}
-	if err := app.ProcessDesktopFile(config); err != nil {
+	err = app.ProcessDesktopFile(config)
+	if !options.UpdateInplace && app.DesktopFile != "" {
+		created = append(created, app.DesktopFile)
+		if ownsMenuEntry(app.Executable) {
+			created = append(created, menuEntryPath(app.Executable))
+		}
+	}
+	if err != nil {
 		// On inplace update / silent mode, missing .desktop must not destroy the install.
 		if options.UpdateInplace || options.SkipIntegrate || options.Silent {
 			logger.Warnf("Desktop integration skipped for %s: %v", options.Executable, err)
@@ -2048,7 +2031,7 @@ func checkIfUpdateInformationExists(f string) (bool, error) {
 // It removes:
 //   - The AppImage file (unless RemoveInPlace is true and NewFilepath matches)
 //   - Icon thumbnails (both local and hicolor theme symlinks)
-//   - Desktop file and xdg-desktop-menu entry
+//   - Desktop file and application menu entry
 //   - Symlink in ~/.local/bin
 //   - Index JSON file
 //
@@ -2058,7 +2041,8 @@ func checkIfUpdateInformationExists(f string) (bool, error) {
 //   - options: RemoveOptions specifying the executable name and optional inplace update paths.
 //   - config: The appman configuration containing store paths.
 //
-// Returns an error if the index entry cannot be read.
+// Returns an error if the index entry cannot be read or a file cannot be
+// deleted. In that case the index entry stays, so the removal can be repeated.
 func Remove(options types.RemoveOptions, config config.Store) error {
 	app := &AppImage{}
 
@@ -2093,36 +2077,35 @@ func Remove(options types.RemoveOptions, config config.Store) error {
 		return fmt.Errorf("unmarshal index: %w", err)
 	}
 
+	var errs []error
+
 	if app.IconPath != "" {
 		logger.Debugf("Removing thumbnail, %s", app.IconPath)
-		_ = os.Remove(app.IconPath)
+		errs = append(errs, removeFile(app.IconPath))
 	}
 
 	_ = bar.Add(1)
 
 	if app.IconPathHicolor != "" {
 		logger.Debugf("Removing symlink to hicolor theme, %s", app.IconPathHicolor)
-		_ = os.Remove(app.IconPathHicolor)
-	}
-
-	_ = bar.Add(1)
-
-	if app.DesktopFile != "" {
-		logger.Debugf("Removing desktop file, %s", app.DesktopFile)
-		if commandExists("xdg-desktop-menu") {
-			xdgDesktopMenuUninstall(app.DesktopFile)
-		}
-		_ = os.Remove(app.DesktopFile)
+		errs = append(errs, removeFile(app.IconPathHicolor))
 	}
 
 	_ = bar.Add(1)
 
 	// The index lookup ignores case, so use the recorded name, not the typed one.
 	executable := firstNonEmpty(app.Executable, options.Executable)
+
+	// The entry can exist even when the index does not name a desktop file.
+	logger.Debugf("Removing desktop file, %s", app.DesktopFile)
+	errs = append(errs, removeMenuEntry(executable), removeFile(app.DesktopFile))
+
+	_ = bar.Add(1)
+
 	if helpers.ValidateAppName(executable) == nil {
 		binFile := path.Join(binDirPath(), executable)
 		if linkPointsInto(binFile, config.LocalStore) {
-			_ = os.Remove(binFile)
+			errs = append(errs, removeFile(binFile))
 		}
 	}
 
@@ -2132,15 +2115,23 @@ func Remove(options types.RemoveOptions, config config.Store) error {
 	// so we can remove it in place
 	if !options.RemoveInPlace || options.NewFilepath != app.Filepath {
 		logger.Debugf("Removing appimage, %s", app.Filepath)
-		_ = os.Remove(app.Filepath)
+		errs = append(errs, removeFile(app.Filepath))
 	} else {
 		logger.Debugf("Old appimage has the same filename as the new appimage. Skipping removal.")
 	}
 
 	_ = bar.Add(1)
 
+	if err := errors.Join(errs...); err != nil {
+		_ = bar.Finish()
+		fmt.Print("\n")
+		return fmt.Errorf("remove %s: %w", executable, err)
+	}
+
 	logger.Debugf("Removing index file, %s", indexFile)
-	_ = os.Remove(indexFile)
+	if err := removeFile(indexFile); err != nil {
+		return fmt.Errorf("remove index file: %w", err)
+	}
 	_ = bar.Add(1)
 
 	_ = bar.Finish()

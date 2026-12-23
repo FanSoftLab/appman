@@ -7,7 +7,7 @@ Configure appman and install your first AppImage in under 5 minutes.
 - appman installed (see [Installation](installation.md))
 - Linux with glibc
 - FUSE library (`libfuse2` or `libfuse3`)
-- `xdg-desktop-menu`, `xdg-icon-resource` (for desktop integration)
+- `update-desktop-database` from `desktop-file-utils` (optional, for "Open with" menus)
 - Internet access
 
 ## Procedure
@@ -65,5 +65,5 @@ Shows name, version, size, and last updated date.
 
 ## Troubleshooting
 - **AppImage won't run** — Check FUSE: `fusermount -V`
-- **Desktop integration missing** — Re-run install with integration, or check `xdg-desktop-menu`
+- **Desktop integration missing** — Re-run install with integration, or check `~/.local/share/applications`
 - **Permission errors** — Fix: `chmod -R u+rwX ~/.local/share/appman ~/.config/appman`

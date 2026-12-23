@@ -18,9 +18,9 @@
    ```bash
    appman install --from ~/.local/share/appman/v2/app/app.AppImage app
    ```
-2. Check xdg tools are installed:
+2. Check that the menu entry exists:
    ```bash
-   which xdg-desktop-menu xdg-icon-resource
+   ls ~/.local/share/applications/app.desktop
    ```
 
 ## Permission Issues
@@ -99,9 +99,9 @@ appman update <appname> --no-au
    ```bash
    appman config --show | grep integrate
    ```
-2. Check xdg tools work:
+2. Check the menu entry:
    ```bash
-   xdg-desktop-menu install --novendor ~/.local/share/applications/appman-app.desktop
+   desktop-file-validate ~/.local/share/applications/app.desktop
    ```
 
 ## Icon Not Showing

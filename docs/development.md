@@ -5,7 +5,7 @@
 - Go 1.22+
 - Git
 - GCC (for CGO dependencies: `beeep`, `appimage-update`)
-- XDG utilities (`xdg-desktop-menu`, `xdg-icon-resource`) for desktop integration testing
+- `update-desktop-database` (package `desktop-file-utils`) for desktop integration testing
 - `golangci-lint` (for linting)
 - Docker (for cross-platform builds via `build.sh`)
 

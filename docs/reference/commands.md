@@ -391,7 +391,7 @@ appman v
 ## Requirements
 - Linux with glibc
 - FUSE (`libfuse2` or `libfuse3`)
-- `xdg-desktop-menu`, `xdg-icon-resource` (desktop integration)
+- `update-desktop-database` (optional, for "Open with" menus)
 - `systemd` (daemon auto-updates)
 - `curl` or `wget` (downloads)
 
