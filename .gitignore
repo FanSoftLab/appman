@@ -10,3 +10,4 @@ dist/*
 !.voiden/env-public.yaml
 !.voiden/env-*-public.yaml
 .voiden-inherited.void
+.goreleaser/
