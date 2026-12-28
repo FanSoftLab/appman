@@ -390,7 +390,7 @@ func TestPersonalEdit(t *testing.T) {
 	}
 
 	doc, _ = LoadPersonal(paths)
-	if doc.Apps[0].Categories != nil && len(doc.Apps[0].Categories) != 0 {
+	if len(doc.Apps[0].Categories) != 0 {
 		t.Errorf("Categories should be cleared: %v", doc.Apps[0].Categories)
 	}
 

@@ -45,7 +45,7 @@ func GenerateTrigrams(s string) []uint32 {
 		if unicode.IsControl(r) {
 			continue
 		}
-		var h uint32 = fnvOffset32
+		h := uint32(fnvOffset32)
 		h = (h ^ uint32(prev2)) * fnvPrime32
 		h = (h ^ uint32(prev1)) * fnvPrime32
 		h = (h ^ uint32(r)) * fnvPrime32
@@ -55,7 +55,7 @@ func GenerateTrigrams(s string) []uint32 {
 	}
 
 	// Add end boundary
-	var h uint32 = fnvOffset32
+	h := uint32(fnvOffset32)
 	h = (h ^ uint32(prev2)) * fnvPrime32
 	h = (h ^ uint32(prev1)) * fnvPrime32
 	h = (h ^ uint32('$')) * fnvPrime32

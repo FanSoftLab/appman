@@ -4,17 +4,21 @@
 package daemon
 
 import (
+	"context"
 	"log"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // CheckIfRunningSystemd returns true if pid 1 is (a symlink to) systemd,
 // otherwise false.
 // https://github.com/probonopd/go-appimage/blob/23ad67c727fb762867fe96db06d600a7cdaf297d/src/appimaged/prerequisites.go#L396
 func CheckIfRunningSystemd() bool {
-	prc := exec.Command("ps", "-p", "1", "-o", "comm=")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	prc := exec.CommandContext(ctx, "ps", "-p", "1", "-o", "comm=")
 	out, err := prc.Output()
 	if err != nil {
 		logger.Debug(prc.String())

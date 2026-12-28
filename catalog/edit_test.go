@@ -177,7 +177,7 @@ func TestApplyEntryPatch(t *testing.T) {
 			patch:   EntryPatch{ClearCategories: true},
 			wantErr: false,
 			check: func(t *testing.T, e Entry) {
-				if e.Categories != nil && len(e.Categories) != 0 {
+				if len(e.Categories) != 0 {
 					t.Errorf("Categories should be cleared: %v", e.Categories)
 				}
 			},

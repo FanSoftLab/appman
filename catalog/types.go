@@ -16,6 +16,8 @@ type Source struct {
 	Type string `json:"type"`           // github | url | catalog
 	Slug string `json:"slug,omitempty"` // owner/repo for github
 	URL  string `json:"url,omitempty"`  // direct download URL
+	// SHA256 is the checksum of the file behind URL, in hex.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // Entry is one application in a catalog.

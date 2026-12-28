@@ -3,6 +3,8 @@ package helpers
 
 import (
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -42,12 +44,9 @@ func TestHasArch(t *testing.T) {
 		t.Error("HasArch should return false for empty string")
 	}
 
-	// Test case sensitivity - should be case-sensitive per implementation
-	// (the implementation uses strings.Contains which is case-sensitive)
-	if HasArch("app_AMD64_linux.AppImage") && currentArch == "amd64" {
-		// This might pass if the mapping contains "amd64" but we search for "AMD64"
-		// strings.Contains is case-sensitive so this should be false
-		t.Log("Case sensitivity test: AMD64 vs amd64")
+	// Letter case does not matter.
+	if !HasArch("app_" + strings.ToUpper(archMap[0]) + ".AppImage") {
+		t.Error("HasArch should ignore letter case")
 	}
 }
 
@@ -72,6 +71,24 @@ func TestARCHMapCompleteness(t *testing.T) {
 			if alias == "" {
 				t.Errorf("ARCH[%s] contains empty alias", arch)
 			}
+		}
+	}
+}
+
+func TestArchsIn(t *testing.T) {
+	for name, want := range map[string][]string{
+		"App-1.0.AppImage":             nil,
+		"App-1.0-x86_64.AppImage":      {"amd64"},
+		"App-1.0-x64.AppImage":         {"amd64"},
+		"App-1.0-x86.AppImage":         {"386"},
+		"App-1.0-arm64.AppImage":       {"arm64"},
+		"App-1.0-armv7l.AppImage":      {"arm"},
+		"App_AARCH64.AppImage":         {"arm64"},
+		"charm-1.0.AppImage":           nil,
+		"farm-tool-linux-arm.AppImage": {"arm"},
+	} {
+		if got := archsIn(name); !slices.Equal(got, want) {
+			t.Errorf("archsIn(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

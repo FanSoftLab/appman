@@ -14,8 +14,8 @@ Update installed AppImages to newer versions.
 ```bash
 appman update firefox
 ```
-- Uses embedded update info (zsync/AppImageUpdate) when available
-- Falls back to original source (catalog or GitHub)
+- Asks the source of the app: GitHub or the catalog
+- Uses the update information inside the AppImage for apps from a URL or a file
 - Prompts for confirmation if interactive
 
 ### Non-Interactive Update
@@ -37,25 +37,26 @@ appman update firefox --pre
 ```
 Includes pre-release versions from GitHub.
 
-### Skip AppImageUpdate (zsync)
+### Ignore Embedded Update Information
 ```bash
 appman update firefox --no-au
 ```
-Uses source (GitHub/catalog) only, ignores embedded `.upd_info`.
+Asks only the source (GitHub/catalog) and ignores `.upd_info`.
 
-### Force Remove Before Update
+### Reinstall Like New
 ```bash
 appman update firefox --force-remove
 ```
-Removes old package completely before installing new one.
-- If reinstall fails, metadata is restored when possible
-- Shows clear recovery message
+Replaces the app and resets its source, history and install date.
+- The old version stays until the new file is downloaded and checked
 
-### Use AppImageUpdate (zsync Delta)
+### Use Embedded Update Information First
 ```bash
 appman update firefox --with-au
 ```
-Forces zsync delta update when `.upd_info` exists.
+Uses `.upd_info` before the source. It can point to another channel, such as pre-releases.
+
+Appman supports the `zsync` and `gh-releases-zsync` types over HTTPS. It reads the address and the SHA-1 checksum from the `.zsync` file and downloads the full AppImage.
 
 ### Specify Executable Name
 ```bash
@@ -85,7 +86,7 @@ Reports which apps have updates without downloading or installing.
 
 | Strategy | When Used | Description |
 |----------|-----------|-------------|
-| AppImageUpdate (zsync) | `.upd_info` exists in AppImage | Delta download, fastest |
+| Embedded update information | Installed from a URL or a file, or with `--with-au` | Reads the `.zsync` file, compares SHA-1 checksums |
 | GitHub Releases | Installed from GitHub | Fetches latest release, compares versions |
 | Catalog | Installed from catalog | Queries catalog for latest version |
 
@@ -93,10 +94,10 @@ Version comparison uses semantic versioning when possible; otherwise falls back 
 
 ## Safety Guarantees
 
-1. **Old binary preserved** — Not removed until new binary verified (ELF check)
+1. **Old binary preserved** — Not removed until the new file passes the checks: checksum (when the source has one), ELF format, CPU architecture
 2. **Desktop integration best-effort** — Missing `.desktop` files no longer remove the app
 3. **Asset selection** — Prefers same app name/previous asset to avoid wrong binary from multi-AppImage releases
-4. **Metadata restoration** — On `--force-remove` failure, index metadata restored when possible
+4. **No gap** — A failed update, also with `--force-remove`, keeps the installed version
 
 ## Verification
 ```bash
@@ -119,7 +120,8 @@ appman list
 | "No candidate found" | No matching release/architecture | Try `--no-filter` or check source |
 | "GitHub rate limit" | Unauthenticated API limit | Set `GITHUB_TOKEN` (see [Configuration](../getting-started/configuration.md)) |
 | Update fails, app broken | Download corrupted / verify failed | Reinstall: `appman install firefox --update` |
-| `--force-remove` fails, app gone | Reinstall failed after removal | Run `appman install <name>` (metadata may be restored) |
+| "checksum mismatch" | The download is damaged or was changed | Try again. If the error stays, report it to the app developer |
+| "the file is for aarch64…" | The file is for another CPU | Select another file, or use `--no-filter` |
 
 ## Common Flags
 
@@ -127,11 +129,11 @@ appman list
 |------|-------|-------------|
 | `--executable` | | Executable name (unique identifier) |
 | `--select-first` | | Auto-select first release/asset |
-| `--with-au`, `--with-appimageupdate`, `--au` | | Force AppImageUpdate/zsync |
-| `--no-au` | | Skip zsync; use source only |
+| `--with-au`, `--with-appimageupdate`, `--au` | | Use the update information inside the AppImage first |
+| `--no-au` | | Ignore the update information inside the AppImage |
 | `--force` | | Reinstall even if version looks same |
 | `--pre` | | Allow GitHub pre-releases |
-| `--force-remove` | | Remove old package before install |
+| `--force-remove` | | Install like new: reset the source, history and install date |
 | `--silent`, `-q`, `--no-interactive` | | Non-interactive, less output |
 | `--no-filter` | | Show all architectures |
 

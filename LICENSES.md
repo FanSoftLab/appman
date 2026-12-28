@@ -20,11 +20,9 @@ Full license texts are in [`THIRD_PARTY_LICENSES.txt`](./THIRD_PARTY_LICENSES.tx
 | **color** | [github.com/fatih/color](https://github.com/fatih/color) | MIT | Colored terminal output for status, errors, and UI accents. |
 | **mimetype** | [github.com/gabriel-vasile/mimetype](https://github.com/gabriel-vasile/mimetype) | MIT | Detect file MIME types (e.g. when handling local AppImage files). |
 | **beeep** | [github.com/gen2brain/beeep](https://github.com/gen2brain/beeep) | BSD-2-Clause | Desktop notifications for the update daemon (`appmand`). |
-| **go-github/v31** | [github.com/google/go-github](https://github.com/google/go-github) | BSD-3-Clause | Official GitHub API client for listing releases and assets. |
+| **go-github/v88** | [github.com/google/go-github](https://github.com/google/go-github) | BSD-3-Clause | Official GitHub API client for listing releases and assets. |
 | **progressbar/v3** | [github.com/schollz/progressbar](https://github.com/schollz/progressbar) | MIT | Download progress bars during AppImage fetch. |
-| **appimage-update** | [github.com/srevinsaju/appimage-update](https://github.com/srevinsaju/appimage-update) | MIT | AppImage delta / zsync-style updates when `.upd_info` is present. |
 | **cli/v2** | [github.com/urfave/cli/v2](https://github.com/urfave/cli) | MIT | Command-line framework (commands, flags, help templates). |
-| **msgpack/v5** | [github.com/vmihailenco/msgpack](https://github.com/vmihailenco/msgpack) | BSD-2-Clause | MessagePack encoding for the local search index cache. |
 | **testify** | [github.com/stretchr/testify](https://github.com/stretchr/testify) | MIT | Test assertions, mocks, and suite support (test-only). |
 | **goleak** | [go.uber.org/goleak](https://github.com/uber-go/goleak) | MIT | Goroutine leak detection for test suites (test-only). |
 | **x/term** | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | BSD-3-Clause | Terminal size, raw mode, and TTY helpers for interactive search UI. |
@@ -40,11 +38,7 @@ Full license texts are in [`THIRD_PARTY_LICENSES.txt`](./THIRD_PARTY_LICENSES.tx
 
 | Library | Link | License | Description |
 |---------|------|---------|-------------|
-| **libzsync-go** | [github.com/AppImageCrafters/libzsync-go](https://github.com/AppImageCrafters/libzsync-go) | MIT | Zsync protocol implementation used via appimage-update. |
-| **etree** | [github.com/beevik/etree](https://github.com/beevik/etree) | BSD-2-Clause | XML tree parsing (AppImage metadata / related tooling). |
 | **go-md2man/v2** | [github.com/cpuguy83/go-md2man](https://github.com/cpuguy83/go-md2man) | MIT | Markdown → man page helper used by urfave/cli. |
-| **fnmatch** | [github.com/danwakefield/fnmatch](https://github.com/danwakefield/fnmatch) | BSD-2-Clause | Filename pattern matching. |
-| **rbuf** | [github.com/glycerine/rbuf](https://github.com/glycerine/rbuf) | MIT | Ring buffer used in zsync / update path. |
 | **dbus/v5** | [github.com/godbus/dbus](https://github.com/godbus/dbus) | BSD-2-Clause | D-Bus client for Linux desktop notifications. |
 | **go-querystring** | [github.com/google/go-querystring](https://github.com/google/go-querystring) | BSD-3-Clause | URL query encoding for go-github. |
 | **go-shellquote** | [github.com/kballard/go-shellquote](https://github.com/kballard/go-shellquote) | MIT | Shell-safe string quoting (survey helpers). |
@@ -55,10 +49,7 @@ Full license texts are in [`THIRD_PARTY_LICENSES.txt`](./THIRD_PARTY_LICENSES.tx
 | **colorstring** | [github.com/mitchellh/colorstring](https://github.com/mitchellh/colorstring) | MIT | Colorized string helpers for progressbar. |
 | **uniseg** | [github.com/rivo/uniseg](https://github.com/rivo/uniseg) | MIT | Unicode segmentation (width / grapheme clusters). |
 | **blackfriday/v2** | [github.com/russross/blackfriday](https://github.com/russross/blackfriday) | BSD-2-Clause | Markdown parser used by go-md2man. |
-| **tagparser/v2** | [github.com/vmihailenco/tagparser](https://github.com/vmihailenco/tagparser) | BSD-2-Clause | Struct tag parsing for msgpack. |
 | **smetrics** | [github.com/xrash/smetrics](https://github.com/xrash/smetrics) | MIT | String metrics / distance helpers (cli completion related). |
-| **x/crypto** | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | BSD-3-Clause | Crypto helpers pulled by the Go module graph. |
-| **x/crypto/openpgp** | [golang.org/x/crypto/openpgp](https://pkg.go.dev/golang.org/x/crypto/openpgp) | BSD-3-Clause | Deprecated OpenPGP package, imported by go-github. |
 | **x/net** | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) | BSD-3-Clause | Network extensions used transitively. |
 | **x/sys** | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | BSD-3-Clause | Low-level OS syscalls (terminal, files). |
 

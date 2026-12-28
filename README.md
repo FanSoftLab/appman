@@ -153,7 +153,7 @@ Other sources:
 
 Appman asks the source of each app for its latest version: GitHub Releases or the catalog. `upgrade` checks the apps in parallel and downloads only those with a new version. If one app fails, the others continue.
 
-The installed version stays in place until the new file is downloaded and checked. For apps with embedded update information, `appman update --with-au <appname>` uses a zsync delta download instead.
+The installed version stays in place until the new file is downloaded and checked. Appman compares the checksum when GitHub or the catalog has one, and refuses files for another CPU. Apps from a URL or a file are updated with the update information inside the AppImage, if it has any.
 
 ### Background updates
 

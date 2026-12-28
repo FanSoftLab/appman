@@ -3,12 +3,14 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/adrg/xdg"
 )
@@ -80,8 +82,7 @@ WantedBy=default.target`)
 		return fmt.Errorf("write service file: %w", err)
 	}
 
-	prc := exec.Command("systemctl", "--user", "daemon-reload")
-	_, err = prc.CombinedOutput()
+	_, err = systemctl("daemon-reload")
 	if err != nil {
 		return fmt.Errorf("systemctl daemon-reload failed: %w", err)
 	}
@@ -139,9 +140,15 @@ func ensureServiceInstalled() error {
 	return nil
 }
 
+// systemctl runs a command of the user service manager and returns its output.
+func systemctl(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...).CombinedOutput() //nolint:gosec // G204: the arguments are constants
+}
+
 func getServiceStatus() ([]byte, error) {
-	prc := exec.Command("systemctl", "--user", "status", "appmand")
-	output, err := prc.CombinedOutput()
+	output, err := systemctl("status", "appmand")
 	if err != nil {
 		return output, fmt.Errorf("get service status: %w", err)
 	}
@@ -151,8 +158,7 @@ func getServiceStatus() ([]byte, error) {
 func restartService() error {
 	logger.Infof("Restarting via systemd...")
 
-	prc := exec.Command("systemctl", "--user", "restart", "appmand")
-	_, err := prc.CombinedOutput()
+	_, err := systemctl("restart", "appmand")
 	if err != nil {
 		return fmt.Errorf("systemctl restart failed: %w", err)
 	}
@@ -163,16 +169,14 @@ func restartService() error {
 func enableAndStartService() error {
 	logger.Infof("Enabling systemd service...")
 
-	prc := exec.Command("systemctl", "--user", "enable", "appmand")
-	_, err := prc.CombinedOutput()
+	_, err := systemctl("enable", "appmand")
 	if err != nil {
 		return fmt.Errorf("systemctl enable failed: %w", err)
 	}
 
 	logger.Infof("Starting systemd service...")
 
-	prc = exec.Command("systemctl", "--user", "restart", "appmand")
-	_, err = prc.CombinedOutput()
+	_, err = systemctl("restart", "appmand")
 	if err != nil {
 		return fmt.Errorf("systemctl restart failed: %w", err)
 	}

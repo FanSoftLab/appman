@@ -68,10 +68,17 @@ func GetFilteredAssets(assets map[string]types.AppmanDlAsset) map[string]types.A
 
 	logger.Debug("Filtered list received", filteredAssets)
 
-	// if the filtration returned an empty asset list
-	// the filtration went unsuccessful
-	// so we need to return back the entire list
-	// and let the user choose by themselves
+	// No name has the current architecture. Drop the names that have another
+	// one: "App-1.0.AppImage" next to "App-1.0-arm64.AppImage" is for x86_64.
+	if len(filteredAssets) == 0 {
+		for k, v := range assets {
+			if !IsForeignArch(v.Name) {
+				filteredAssets[k] = v
+			}
+		}
+	}
+
+	// Nothing fits: return the full list and let the user choose.
 	if len(filteredAssets) == 0 {
 		logger.Debug("no releases were found in the filtered list")
 		return assets

@@ -18,8 +18,6 @@ type SearchAnalytics struct {
 
 	// Performance metrics
 	totalSearchTime time.Duration
-	cacheHits       uint64
-	cacheMisses     uint64
 
 	// Result quality metrics
 	avgResultsPerQuery float64
@@ -43,19 +41,13 @@ func NewSearchAnalytics() *SearchAnalytics {
 }
 
 // RecordQuery records a search query.
-func (a *SearchAnalytics) RecordQuery(query string, resultCount int, searchTime time.Duration, fromCache bool) {
+func (a *SearchAnalytics) RecordQuery(query string, resultCount int, searchTime time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	a.totalQueries++
 	a.totalSearchTime += searchTime
 	a.avgResultsPerQuery = (a.avgResultsPerQuery*float64(a.totalQueries-1) + float64(resultCount)) / float64(a.totalQueries)
-
-	if fromCache {
-		a.cacheHits++
-	} else {
-		a.cacheMisses++
-	}
 
 	if query != "" {
 		a.queriesByTerm[query]++
@@ -184,7 +176,6 @@ func (a *SearchAnalytics) GetStats() AnalyticsStats {
 		QueriesNoResults:   a.queriesNoResults,
 		QueriesWithClicks:  a.queriesWithClicks,
 		AvgSearchTime:      avgSearchTime,
-		CacheHitRate:       float64(a.cacheHits) / float64(maxInt(int(a.cacheHits+a.cacheMisses), 1)),
 		AvgResultsPerQuery: a.avgResultsPerQuery,
 		AvgClickPosition:   avgClickPosition,
 		TopQueries:         topQueriesStruct,
@@ -199,7 +190,6 @@ type AnalyticsStats struct {
 	QueriesNoResults   uint64
 	QueriesWithClicks  uint64
 	AvgSearchTime      time.Duration
-	CacheHitRate       float64
 	AvgResultsPerQuery float64
 	AvgClickPosition   float64
 	TopQueries         []struct {
@@ -223,8 +213,6 @@ func (a *SearchAnalytics) Reset() {
 	a.queriesNoResults = 0
 	a.queriesWithClicks = 0
 	a.totalSearchTime = 0
-	a.cacheHits = 0
-	a.cacheMisses = 0
 	a.avgResultsPerQuery = 0
 	a.clickPositions = a.clickPositions[:0]
 	a.filterUsage = make(map[string]uint64)

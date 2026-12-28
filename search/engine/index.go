@@ -51,7 +51,6 @@ type SearchIndex struct {
 	avgNameLen    int
 	avgIDLen      int
 	avgSummaryLen int
-	version       string
 	builtAt       time.Time
 }
 

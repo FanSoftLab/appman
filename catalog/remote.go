@@ -4,6 +4,7 @@ import (
 	"appman/internal/helpers"
 	"appman/internal/httpx"
 	"appman/internal/sanitize"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -72,7 +73,13 @@ func FetchDocument(origin string) (Document, error) {
 		// local path
 		data, err = os.ReadFile(origin)
 	} else {
-		resp, e := httpx.NewClient(30 * time.Second).Get(origin)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin, nil)
+		if e != nil {
+			return Document{}, e
+		}
+		resp, e := httpx.NewClient(0).Do(req)
 		if e != nil {
 			return Document{}, e
 		}

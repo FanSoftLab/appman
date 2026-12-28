@@ -49,11 +49,10 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 	}
 
 	searchTime := time.Since(start)
-	fromCache := e.cache != nil && e.cache.mode == CacheModeFile
 
 	// Record analytics
 	if e.analytics != nil {
-		e.analytics.RecordQuery(opts.Query, len(entries), searchTime, fromCache)
+		e.analytics.RecordQuery(opts.Query, len(entries), searchTime)
 		if opts.Filter != "" {
 			e.analytics.RecordFilterUsage(opts.Filter)
 		}
@@ -68,7 +67,6 @@ func (e *SearchEngine) Search(opts SearchOptions) (SearchResult, error) {
 		TotalHits:    totalHits,
 		CatalogTotal: catalogTotal,
 		SearchTime:   searchTime,
-		FromCache:    fromCache,
 	}, nil
 }
 
@@ -404,7 +402,6 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 		idTermFreqs:         make([]map[string]int, len(entries)),
 		summaryTermFreqs:    make([]map[string]int, len(entries)),
 		maintainerTermFreqs: make([]map[string]int, len(entries)),
-		version:             e.opts.IndexVersion,
 		builtAt:             time.Now(),
 	}
 
@@ -499,11 +496,6 @@ func (e *SearchEngine) BuildIndex(entries []types.AppmanIndex) error {
 	e.scorer = NewScorer(weights, idx)
 	e.filter = NewFilterEngine(idx)
 	e.suggester = NewSuggestionEngine(idx, e.queryExpander)
-
-	// Save to cache if enabled
-	if e.cache != nil {
-		_ = e.cache.Save(idx) // the cache is optional
-	}
 
 	return nil
 }

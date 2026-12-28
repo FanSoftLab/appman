@@ -18,9 +18,6 @@ var (
 	BuildSource  string
 )
 
-// DefaultUpdateURLPrefix is the base URL for checking appman self-updates.
-const DefaultUpdateURLPrefix = "https://github.com/FanSoftLab/appman/releases/latest/download"
-
 func getVersion() string {
 	return fmt.Sprintf("Build:%s %s", BuildVersion, BuildTime)
 }
@@ -141,7 +138,6 @@ func buildCommands() []*cli.Command {
 		buildVersionCommand(),
 		buildInstallCommand(),
 		buildUpdateCommand(),
-		// buildSelfUpdateCommand(), // temporarily disabled — see buildSelfUpdateCommand()
 		buildSearchCommand(),
 		buildUpgradeCommand(),
 		buildRemoveCommand(),
@@ -224,7 +220,7 @@ WHAT GETS CREATED
    - Icon and .desktop entry (if integrate=yes or you answer yes)`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Binary name in ~/.local/bin (default: app name)"},
-			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo (with --github), https URL, local path, or file:// URI"},
+			&cli.StringFlag{Name: "from", Aliases: []string{"f"}, Usage: "GitHub owner/repo (with --github), https URL, local path, or file:// URI"},
 			&cli.BoolFlag{Name: "github", Usage: "Treat --from as a GitHub owner/repo slug"},
 			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release and matching AppImage asset"},
 			&cli.BoolFlag{Name: "update", Aliases: []string{"u"}, Usage: "Allow reinstall if already installed"},
@@ -248,8 +244,8 @@ func buildUpdateCommand() *cli.Command {
 To update every installed app, use: appman upgrade
 
 Update strategy:
-   1. AppImageUpdate (zsync) when .upd_info exists (skip with --no-au)
-   2. Source channel from install profile (GitHub / catalog)
+   1. Source of the app: GitHub or the catalog
+   2. For apps from a URL or a file: update information inside the AppImage
    3. Version compare uses semver when possible, otherwise release dates
 
 EXAMPLES:
@@ -261,31 +257,14 @@ EXAMPLES:
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "executable", Usage: "Executable name used as the unique identifier"},
 			&cli.BoolFlag{Name: "select-first", Usage: "Auto-select the first release/asset when multiple exist"},
-			&cli.BoolFlag{Name: "with-au", Aliases: []string{"with-appimageupdate", "appimageupdate", "au"}, Usage: "Force AppImageUpdate (zsync) when .upd_info exists"},
-			&cli.BoolFlag{Name: "no-au", Usage: "Skip AppImageUpdate/zsync; use source (GitHub/catalog) only"},
+			&cli.BoolFlag{Name: "with-au", Aliases: []string{"with-appimageupdate", "appimageupdate", "au"}, Usage: "Use the update information inside the AppImage first"},
+			&cli.BoolFlag{Name: "no-au", Usage: "Ignore the update information inside the AppImage"},
 			&cli.BoolFlag{Name: "force", Usage: "Reinstall even if the version tag looks the same"},
 			&cli.BoolFlag{Name: "pre", Usage: "Allow GitHub prerelease versions"},
-			&cli.BoolFlag{Name: "force-remove", Usage: "Remove the old package before installing the new one"},
+			&cli.BoolFlag{Name: "force-remove", Usage: "Install like new: reset the source, history and install date"},
 			&cli.BoolFlag{Name: "silent", Aliases: []string{"q", "no-interactive"}, Usage: "Non-interactive mode with less output"},
 			&cli.BoolFlag{Name: "no-filter", Usage: "Show AppImages for all architectures"},
 		},
-	}
-}
-
-// self-update is temporarily disabled — automatic appman upgrades are not
-// supported for the time being. Re-enable when a stable release channel exists.
-func buildSelfUpdateCommand() *cli.Command {
-	return &cli.Command{
-		Name:  "self-update",
-		Usage: "Check for updates and update appman (currently disabled)",
-		// Action: selfUpdateCliContextWrapper,
-		Action: func(*cli.Context) error {
-			fmt.Println("self-update is temporarily disabled.")
-			fmt.Println("Install a newer build manually from the project releases when available.")
-			return nil
-		},
-		Hidden: true, // hide from help until re-enabled
-		// Hidden: BuildSource != "github",
 	}
 }
 
@@ -497,7 +476,7 @@ EXAMPLES:
    appman repair firefox --github --from usebruno/bruno`,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "github", Usage: "Set source to GitHub (requires --from owner/repo)"},
-			&cli.StringFlag{Name: "from", Usage: "GitHub owner/repo slug or catalog name to store as source"},
+			&cli.StringFlag{Name: "from", Aliases: []string{"f"}, Usage: "GitHub owner/repo slug or catalog name to store as source"},
 		},
 	}
 }

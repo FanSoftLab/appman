@@ -54,7 +54,10 @@ func EnrichEntryFromGitHubOpts(ctx context.Context, entry *Entry, opts EnrichOpt
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	client := githubutil.NewClient(12 * time.Second)
+	client, err := githubutil.NewClient(12 * time.Second)
+	if err != nil {
+		return err
+	}
 	r, _, err := client.Repositories.Get(ctx, owner, repo)
 	if err != nil {
 		return fmt.Errorf("github repo %s: %w", slug, err)
@@ -93,7 +96,7 @@ func EnrichEntryFromGitHubOpts(ctx context.Context, entry *Entry, opts EnrichOpt
 	}
 
 	if len(entry.Categories) == 0 || opts.Force {
-		topics, _, terr := client.Repositories.ListAllTopics(ctx, owner, repo)
+		topics, _, terr := client.Repositories.ListAllTopics(ctx, owner, repo, nil)
 		if terr == nil && len(topics) > 0 {
 			entry.Categories = normalizeTopics(topics)
 		}

@@ -9,134 +9,48 @@ issues:
   max-same-issues: 50
 
 linters:
+  # Only linters that find bugs. Style belongs to the formatters below.
+  default: none
   enable:
-    # correctness
-    - govet
-    - staticcheck
-    - unused
-    - errcheck
-    - nilerr
-    - forcetypeassert
-    - reassign
-    - errorlint
-    - durationcheck
-    # style
-    - gocritic
-    - revive
-    - wsl
-    - whitespace
-    - godot
-    - misspell
-    - dupword
-    - predeclared
-    - errname
-    - asciicheck
-    # complexity
-    - gocyclo
-    - nestif
-    - funlen
-    - dupl
-    # performance
-    - perfsprint
-    - unconvert
-    - ineffassign
-    - goconst
-    # security & resources
-    - gosec
     - bidichk
     - bodyclose
+    - durationcheck
+    - errcheck
+    - errorlint
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - nilerr
     - noctx
-    - containedctx
-    - fatcontext
-    - sqlclosecheck
-    - rowserrcheck
-    # logging
-    - sloglint
-    - loggercheck
-    # testing
-    - testifylint
-    - thelper
-    - usetesting
-    - paralleltest
-    # modernization & meta
-    - exptostd
-    - intrange
-    - usestdlibvars
-    - exhaustive
     - nolintlint
-
-  disable:
-    - lll
-    - prealloc
-    - wrapcheck
-    - err113
-    - mnd
-    - iface
-    - nakedret
-    - gocognit
-    - cyclop
-    - depguard
-    - goheader
-    - importas
-    - varnamelen
-    - exhaustruct
-    - gochecknoglobals
-    - gochecknoinits
-    - unparam
-    - makezero
-    - testpackage
-    - recvcheck
-    - mirror
-    - protogetter
-    - spancheck
-    - zerologlint
+    - staticcheck
+    - unused
 
   exclusions:
-    paths:
-      - vendor$
-      - third_party$
-      - testutils$
-      - examples$
-      - appimage/utils\.go$
-      - daemon/helpers\.go$
-      - daemon/systemd\.go$
+    rules:
+      # Tests write fixtures with fixed names and values.
+      - path: _test\.go$|internal/testutil/
+        linters: [errcheck, gosec, noctx]
+      # Terminal output: there is nothing to do when it fails.
+      - linters: [errcheck]
+        source: "fmt\\.Fprint|term\\.Restore"
 
   settings:
-    dupl:
-      threshold: 100
-    errcheck:
-      check-type-assertions: true
-    funlen:
-      lines: 120
-      statements: 80
-    goconst:
-      min-len: 3
-      min-occurrences: 4
-    gocyclo:
-      min-complexity: 13
+    misspell:
+      ignore-rules: [offical] # accepted on purpose as a typo of "official"
+    gosec:
+      excludes:
+        - G304 # the paths come from the user or from the user's config
+        - G301 # the token file and the log have their own 0600 mode
+        - G306 # exported files are for sharing
+        - G115 # the search engine converts small counters and runes
+    staticcheck:
+      checks: [all, -ST1000, -ST1003, -ST1016, -ST1020, -ST1021, -ST1022, -ST1023, -QF1012]
     nolintlint:
       require-explanation: true
       require-specific: true
-    wsl:
-      allow-first-in-block: true
-      allow-whole-block: false
-      branch-max-lines: 2
 
 formatters:
   enable:
     - gofmt
-    - gofumpt
-  disable:
-    - gci
-    - goimports
-    - golines
-    - swaggo
-  settings:
-    gofumpt:
-      extra-rules: true
-  exclusions:
-    generated: lax
-    paths:
-      - third_party$
-      - builtin$
-      - examples$

@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Updates with embedded update information no longer use the zsync library. A `.zsync` file could write outside
+  the store, and its checksum was not compared. Appman now downloads the full file over HTTPS and checks SHA-1
+- Downloads are compared with the SHA-256 checksum from GitHub, or `source.sha256` of a catalog entry
+- `install.sh` compares the binary with `checksums.txt` of the release
+- `uninstall.sh --purge-data` deletes only files that appman installed, not the whole store directory. It also
+  removes the command links, icon links and menu entries of these apps
+- An AppImage no longer runs during an install without desktop integration
+
+### Changed
+- The official catalog asks GitHub first: most entries have no release data of their own
+- `upgrade` shows "no check" for apps without a source or update information, not "up to date"
+- `update --force-remove` keeps the old version until the new file is downloaded and checked
+
+### Fixed
+- Appman no longer selects an arm64 file on x86_64 when the x86_64 file has no architecture in its name, and
+  refuses files for another CPU. `--no-filter` turns off this check
+- An interrupted update no longer leaves a damaged AppImage
+- `install --github` no longer repeats forever when the only release has no AppImage
+- Actions in the menu entry, such as "New Window", start the installed app
+- A catalog entry is installed under its `executable` name also when you type its display name
+- Appman stops after the first GitHub rate limit error
+- `install` and `repair` accept `-f` for `--from`, as the messages and the documentation say
+
+### Removed
+- The disabled `self-update` command code and the unused search index cache
+
 ## [v2.2.1] - 2026-12-23
 
 ### Changed

@@ -67,22 +67,15 @@ appman config --set github_token=ghp_your_token_here
 - Source metadata corrupted: Run `appman repair <appname>`
 - GitHub rate limited: Set `GITHUB_TOKEN`
 
-## --force-remove Fails
+## Embedded Update Information Fails
 
-**Symptom:** Update with `--force-remove` fails and app is gone.
+**Symptom:** The error starts with "update information:".
 
-**Recovery:**
+**Cause:** The address in the AppImage does not work, does not use HTTPS, or the `.zsync` file is damaged.
+
+**Fix:** Set a source for the app, then update it:
 ```bash
-appman install <appname>
-```
-Index metadata may be restored automatically.
-
-## zsync/AppImageUpdate Fails
-
-**Symptom:** Delta update fails.
-
-**Fix:** Skip zsync and use full download:
-```bash
+appman repair <appname> --github --from owner/repo
 appman update <appname> --no-au
 ```
 

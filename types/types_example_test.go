@@ -51,7 +51,7 @@ func ExampleAppmanReleases_GetAssetsFromTag() {
 
 	fmt.Println(assets)
 	// Output:
-	// map[x86_64:{app-x86_64.AppImage https://example.com/app-x86_64.AppImage 50 MB}]
+	// map[x86_64:{app-x86_64.AppImage https://example.com/app-x86_64.AppImage 50 MB  }]
 }
 
 // ExampleAppmanDlAsset_GetBaseName demonstrates extracting the base filename.

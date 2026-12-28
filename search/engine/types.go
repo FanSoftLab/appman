@@ -8,18 +8,6 @@ import (
 	"appman/types"
 )
 
-// CacheMode specifies the caching strategy for the search index.
-type CacheMode int
-
-const (
-	// CacheModeMemory stores the index only in memory.
-	CacheModeMemory CacheMode = iota
-	// CacheModeFile stores the index in a MessagePack file on disk.
-	CacheModeFile
-	// CacheModeDisabled disables caching entirely.
-	CacheModeDisabled
-)
-
 // ScoringWeights controls the ranking algorithm weights.
 type ScoringWeights struct {
 	// ExactMatch boost for exact name/ID match.
@@ -58,12 +46,6 @@ func DefaultScoringWeights() ScoringWeights {
 type EngineOptions struct {
 	// ScoringWeights for ranking (nil uses defaults).
 	ScoringWeights *ScoringWeights
-	// CacheMode for index persistence.
-	CacheMode CacheMode
-	// CachePath for file-based cache (required if CacheModeFile).
-	CachePath string
-	// IndexVersion for cache invalidation (hash of source data).
-	IndexVersion string
 	// MaxCandidates limits the candidate set size for scoring.
 	MaxCandidates int
 	// EnableFuzzy enables fuzzy matching (edit distance).
@@ -117,7 +99,6 @@ type SearchResult struct {
 	// CatalogTotal is the full catalog size (all indexed apps).
 	CatalogTotal int
 	SearchTime   time.Duration
-	FromCache    bool
 }
 
 // Suggestion represents a single autocomplete suggestion.
@@ -139,7 +120,6 @@ type SearchEngine struct {
 	index         *SearchIndex
 	scorer        *Scorer
 	filter        *FilterEngine
-	cache         *Cache
 	opts          EngineOptions
 	queryExpander *QueryExpander
 	suggester     *SuggestionEngine

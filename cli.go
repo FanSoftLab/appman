@@ -6,14 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/AlecAivazis/survey/v2"
 
 	"appman/appimage"
 	"appman/catalog"
@@ -22,7 +18,6 @@ import (
 	"appman/exceptions"
 	"appman/internal/githubutil"
 	"appman/internal/helpers"
-	"appman/internal/httpx"
 	"appman/search"
 	"appman/tui"
 	"appman/types"
@@ -392,97 +387,6 @@ func daemonCliContextWrapper(context *cli.Context) error {
 	daemon.Sync(func() ([]string, error) {
 		return appimage.Upgrade(context.Context, *appmanConfig, true, false)
 	})
-
-	return nil
-}
-
-func selfUpdateCliContextWrapper(c *cli.Context) error {
-	if BuildSource != "github" {
-		return nil
-	}
-
-	ex, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("get executable path: %w", err)
-	}
-
-	updateCheckURL := DefaultUpdateURLPrefix + "/appman-release-metadata"
-
-	latestVersion, err := fetchLatestVersion(c.Context, updateCheckURL)
-	if err != nil {
-		fmt.Println("Failed to check for updates.")
-		return fmt.Errorf("check for updates: %w", err)
-	}
-
-	if latestVersion == BuildVersion {
-		fmt.Println(tui.Green("You are already up-to-date!"))
-		return nil
-	}
-
-	fmt.Printf("Updates found %s -> %s\n", tui.Yellow(BuildVersion), tui.Green(latestVersion))
-
-	if !c.Bool("silent") {
-		if !confirmDownload() {
-			return exceptions.ErrSilenceRequested
-		}
-	}
-
-	return performSelfUpdate(c.Context, ex, latestVersion)
-}
-
-func fetchLatestVersion(ctx stdctx.Context, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
-	}
-
-	r, err := httpx.NewClient(30 * time.Second).Do(req)
-	if err != nil {
-		return "", fmt.Errorf("execute request: %w", err)
-	}
-
-	defer func() { _ = r.Body.Close() }()
-
-	newVersionBytes, err := httpx.ReadAll(r.Body, 1<<20)
-	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
-	}
-
-	return strings.TrimRight(string(newVersionBytes), "\n"), nil
-}
-
-func confirmDownload() bool {
-	fmt.Println("Downloading latest version of appman")
-
-	confirmDownload := false
-	confirmDownloadPrompt := &survey.Confirm{
-		Message: "Proceed?",
-	}
-	_ = helpers.AskOne(confirmDownloadPrompt, &confirmDownload)
-
-	return confirmDownload
-}
-
-func performSelfUpdate(ctx stdctx.Context, ex, _ string) error {
-	arch := runtime.GOARCH
-	updateURL := fmt.Sprintf("%s/appman-%s", DefaultUpdateURLPrefix, arch)
-
-	tempDestination := ex + ".tmp"
-	_ = os.Remove(tempDestination)
-
-	if helpers.CheckIfFileExists(tempDestination) {
-		return fmt.Errorf("temp file %s already exists", tempDestination)
-	}
-
-	err := tui.DownloadFileWithProgressBar(ctx, updateURL, tempDestination, "appman")
-	if err != nil {
-		return fmt.Errorf("download update: %w", err)
-	}
-
-	err = os.Rename(tempDestination, ex)
-	if err != nil {
-		return fmt.Errorf("rename new executable: %w", err)
-	}
 
 	return nil
 }
@@ -1546,7 +1450,7 @@ func catalogPriorityCli(c *cli.Context) error {
 	var pos int
 	if _, err := fmt.Sscanf(posStr, "%d", &pos); err != nil || pos < 1 {
 		fmt.Printf("%s  Cannot set priority: position must be a positive integer.\n", tui.Red("✗"))
-		return nil
+		return nil //nolint:nilerr // the message above explains the wrong argument
 	}
 	m, err := catalogManagerFromConfig()
 	if err != nil {
@@ -1592,27 +1496,6 @@ func catalogPersonalEditCli(c *cli.Context) error {
 	e, _ := catalog.PersonalGet(m.Paths, name)
 	fmt.Printf("%s  Updated personal entry\n%s", tui.Green("✓"), catalog.FormatEntryDetail(e))
 	return nil
-}
-
-func catalogTargetArg(c *cli.Context, defaultPersonal bool) string {
-	// last arg if looks like catalog id, else personal
-	args := c.Args().Slice()
-	if len(args) == 0 {
-		if defaultPersonal {
-			return catalog.IDPersonal
-		}
-		return catalog.IDPersonal
-	}
-	// for add: optional target as first arg when not a flag
-	a := strings.TrimSpace(args[0])
-	if a == "" || a == catalog.IDPersonal {
-		return catalog.IDPersonal
-	}
-	// if first arg contains / it is not a catalog id
-	if strings.Contains(a, "/") {
-		return catalog.IDPersonal
-	}
-	return a
 }
 
 func catalogAppsListCli(c *cli.Context) error {

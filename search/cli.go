@@ -197,23 +197,16 @@ func fetchCatalog(mirror string) ([]types.AppmanIndex, error) {
 	return FetchCatalog(mirror)
 }
 
-// searchByName performs a non-interactive search by name (kept for backward compatibility)
-func searchByName(mirror string, apps []types.AppmanIndex, name string) error {
-	return RunSearchByName(mirror, apps, name)
-}
-
 // hintClient is shared by the hint lookups so they reuse connections.
 var hintClient = httpx.NewClient(2500 * time.Millisecond)
 
-// fetchHint gets version and size for the app card. The catalog and GitHub
-// are asked at the same time; the catalog answer wins when both have one.
+// fetchHint gets version and size for the app card. GitHub comes first: most
+// catalog entries have no release data of their own.
 func fetchHint(mirror string, app types.AppmanIndex) *releaseHint {
-	gh := make(chan *releaseHint, 1)
-	go func() { gh <- fetchGitHubReleaseHint(app) }()
-	if h := fetchReleaseHint(mirror, app.Name); h != nil {
+	if h := fetchGitHubReleaseHint(app); h != nil {
 		return h
 	}
-	return <-gh
+	return fetchReleaseHint(mirror, app.Name)
 }
 
 // fetchReleaseHint tries catalog core.json for latest tag + asset size (details only).

@@ -41,7 +41,7 @@ Remove appman binaries and optionally user data.
 OPTIONS:
   --prefix DIR       Also check DIR/bin/appman (default: search PATH + common locations)
   --purge-config     Remove ~/.config/appman (after confirmation unless -y)
-  --purge-data       Remove AppImage store (LocalStore from config, or ~/.local/applications)
+  --purge-data       Remove the installed apps and catalogs; other files in the store stay
   --purge-all        Equivalent to --purge-config --purge-data
   -y, --yes          Do not prompt (still only deletes what flags allow)
   -h, --help         Show this help
@@ -77,16 +77,49 @@ confirm_unselected() {
 	[[ "$ASSUME_YES" != true ]] && confirm "$1"
 }
 
-# Refuse paths that hold more than appman data.
-safe_to_delete() {
-	local dir home
-	dir="$(realpath -m -- "$1")"
-	home="$(realpath -m -- "$HOME")"
-	case "$dir" in
-		/|/home|/usr|/usr/*|/etc|/etc/*|/var|/opt|/tmp|"$home/.local"|"$home/.local/bin"|"$home/.local/share"|"$home/.config") return 1 ;;
-	esac
-	# $HOME itself or one of its parents
-	[[ "$home/" != "$dir/"* ]]
+# json_string FILE KEY prints a top-level string value of a compact JSON file.
+json_string() {
+	sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p' "$1" | sed 's/\\u0026/\&/g; s/\\u003c/</g; s/\\u003e/>/g'
+}
+
+# delete_integration ENTRY STORE removes the command link, the icon link and the
+# menu entry of an app. Links to other places and foreign menu entries stay.
+delete_integration() {
+	local entry="$1" store="$2" name link menu
+	name="$(json_string "$entry" executable)"
+	[[ -n "$name" && "$name" != */* ]] || return 0
+	for link in "$HOME/.local/bin/$name" "$(json_string "$entry" icon_path_hicolor)"; do
+		if [[ -L "$link" && "$(realpath -m -- "$link")" == "$store/"* ]]; then
+			rm -f -- "$link"
+		fi
+	done
+	menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$name.desktop"
+	if [[ -f "$menu" ]] && grep -qxF "X-Appman-Id=$name" "$menu"; then
+		rm -f -- "$menu"
+	fi
+}
+
+# delete_store removes only files that the index names, never the whole
+# directory: the store can be a folder such as ~/Downloads.
+delete_store() {
+	local store entry key file
+	store="$(realpath -m -- "$1")"
+	for entry in "$store"/index/*.json; do
+		[[ -f "$entry" ]] && grep -q '"filepath":"' "$entry" || continue
+		delete_integration "$entry" "$store"
+		for key in filepath icon_path desktop_file; do
+			file="$(json_string "$entry" "$key")"
+			[[ -n "$file" ]] || continue
+			# Resolve the directory only: the file itself can be a link.
+			file="$(realpath -m -- "$(dirname -- "$file")")/$(basename -- "$file")"
+			[[ "$file" == "$store/"* ]] && rm -f -- "$file"
+		done
+		rm -f -- "$entry"
+	done
+	rm -f -- "$store"/.appman-*.AppImage
+	rm -rf -- "$store/catalogs/personal" "$store/catalogs/remote"
+	# rmdir keeps directories that still hold files.
+	rmdir -- "$store/index" "$store/icons" "$store/desktop" "$store/catalogs" "$store" 2>/dev/null || true
 }
 
 while [[ $# -gt 0 ]]; do
@@ -200,7 +233,7 @@ fi
 if [[ -d "$LOCAL_STORE" ]]; then
 	do_data=false
 	if [[ "$PURGE_DATA" == true ]]; then
-		if confirm "Delete AppImage data directory ${LOCAL_STORE}? (all apps installed by appman)"; then
+		if confirm "Delete all apps installed by appman in ${LOCAL_STORE}?"; then
 			do_data=true
 		fi
 	else
@@ -208,11 +241,14 @@ if [[ -d "$LOCAL_STORE" ]]; then
 			do_data=true
 		fi
 	fi
-	if [[ "$do_data" == true ]] && ! safe_to_delete "$LOCAL_STORE"; then
-		log_err "Refusing to delete ${LOCAL_STORE}: it holds more than appman data. Remove the apps manually."
-	elif [[ "$do_data" == true ]]; then
-		rm -rf "$LOCAL_STORE"
-		log_ok "Removed data: $LOCAL_STORE"
+	if [[ "$do_data" == true ]]; then
+		delete_store "$LOCAL_STORE"
+		if [[ -e "$LOCAL_STORE" ]]; then
+			log_ok "Removed the apps from $LOCAL_STORE"
+			log_info "Kept files that appman did not install: $LOCAL_STORE"
+		else
+			log_ok "Removed data: $LOCAL_STORE"
+		fi
 	else
 		log_info "Kept data: $LOCAL_STORE"
 	fi

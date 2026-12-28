@@ -254,8 +254,7 @@ Key dependencies (see `go.mod`):
 |---------|---------|
 | `urfave/cli/v2` | CLI framework |
 | `survey/v2` | Interactive prompts |
-| `go-github/v31` | GitHub API |
-| `appimage-update` | zsync delta updates |
+| `go-github/v88` | GitHub API |
 | `beeep` | Desktop notifications |
 | `progressbar/v3` | Download progress |
 | `xdg` | XDG directories |

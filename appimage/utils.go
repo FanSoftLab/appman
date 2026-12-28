@@ -7,9 +7,7 @@ package appimage
 import (
 	"appman/internal/indexcache"
 	"appman/internal/sanitize"
-	"bytes"
 	"context"
-	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +33,6 @@ import (
 	"appman/types"
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/adrg/xdg"
-	au "github.com/srevinsaju/appimage-update"
 	"golang.org/x/term"
 )
 
@@ -144,6 +141,7 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		}
 	}
 	cleanupOrphanTempAppImages(config)
+	useCatalogExecutable(&options, config)
 
 	result, sourceIdentifier, sourceSlug, err := fetchAsset(ctx, options, config)
 	if err != nil {
@@ -201,8 +199,16 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 	}
 
 	// Pre-flight: downloaded file must look like a usable AppImage
+	if err := verifyAsset(tmpPath, result.Asset); err != nil {
+		return fmt.Errorf("downloaded file check failed: %w", err)
+	}
 	if err := validateDownloadedAppImage(tmpPath); err != nil {
 		return fmt.Errorf("downloaded file check failed: %w", err)
+	}
+	if !options.DoNotFilter {
+		if err := checkMachine(tmpPath); err != nil {
+			return fmt.Errorf("downloaded file check failed: %w", err)
+		}
 	}
 
 	// The previous AppImage stays on disk until the new index is written.
@@ -258,11 +264,10 @@ func Install(ctx context.Context, options types.InstallOptions, config config.St
 		app.skipIntegratePrompt = true
 		app.Integrated = false
 	}
-	app.ExtractThumbnail(config.IconStore)
+	err = app.ProcessDesktopFile(config)
 	if !options.UpdateInplace {
 		created = append(created, app.IconPath, app.IconPathHicolor)
 	}
-	err = app.ProcessDesktopFile(config)
 	if !options.UpdateInplace && app.DesktopFile != "" {
 		created = append(created, app.DesktopFile)
 		if ownsMenuEntry(app.Executable) {
@@ -408,6 +413,25 @@ func maybeOfferRemoveFromPersonalCatalog(app *AppImage, cfg config.Store, option
 	fmt.Printf("%s  Removed %s from personal catalog\n", tui.Green("✓"), tui.Yellow(name))
 }
 
+// useCatalogExecutable replaces a typed display name ("Foo Bar") with the
+// executable name from the user catalog ("foobar"). An explicit --executable wins.
+func useCatalogExecutable(options *types.InstallOptions, cfg config.Store) {
+	if options.From != "" || options.FromGithub || options.Executable != options.Name {
+		return
+	}
+	m, err := catalog.NewManager(cfg.LocalStore)
+	if err != nil {
+		return
+	}
+	s, err := m.Settings()
+	if err != nil {
+		return
+	}
+	if resolved, ok := catalog.Resolve(m.Paths, s, options.Name); ok {
+		options.Executable = firstNonEmpty(resolved.Entry.Executable, options.Executable)
+	}
+}
+
 func fetchAsset(ctx context.Context, options types.InstallOptions, config config.Store) (types.InstallResult, string, string, error) {
 	result := types.InstallResult{}
 	var err error
@@ -460,6 +484,7 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 					}
 					if h.From != "" {
 						options.From = h.From
+						options.SHA256 = h.SHA256
 						result.Asset, sourceSlug, err = prepareDirectURLAsset(options, h.From)
 						sourceIdentifier = SourceDirectURL
 						result.Version = firstNonEmpty(options.Version, h.Version)
@@ -487,22 +512,23 @@ func fetchAsset(ctx context.Context, options types.InstallOptions, config config
 					options.Name)
 			}
 		}
-		sourceIdentifier = SourceAppmanIndex
-		sourceSlug = options.Name
-		result, err = index.AppmanSurveyUserReleases(ctx, options, config)
-		if err != nil {
-			// Catalog core.json missing — try GitHub link from index.min.json
-			if gh := lookupCatalogGitHubSlug(ctx, options.Name, config); gh != "" {
-				fmt.Printf("%s  Catalog has no install candidate — trying GitHub %s\n",
-					tui.Blue("ℹ"), tui.Yellow(gh))
-				options.FromGithub = true
-				options.From = gh
-				result, err = index.GitHubSurveyUserReleases(ctx, options, config)
-				if err == nil {
-					sourceIdentifier = SourceGitHub
-					sourceSlug = gh
-				}
+		// Most entries have no release data in the catalog, only a GitHub link:
+		// ask GitHub first.
+		var ghErr error
+		if gh := lookupCatalogGitHubSlug(ctx, options.Name, config); gh != "" {
+			fmt.Printf("%s  Found in the official catalog: GitHub %s\n", tui.Blue("ℹ"), tui.Yellow(gh))
+			ghOptions := options
+			ghOptions.FromGithub, ghOptions.From = true, gh
+			result, ghErr = index.GitHubSurveyUserReleases(ctx, ghOptions, config)
+			if ghErr == nil || errors.Is(ghErr, exceptions.ErrInterrupt) || errors.Is(ghErr, exceptions.ErrUserAborted) {
+				sourceIdentifier, sourceSlug, err = SourceGitHub, gh, ghErr
+				break
 			}
+		}
+		sourceIdentifier, sourceSlug = SourceAppmanIndex, options.Name
+		result, err = index.AppmanSurveyUserReleases(ctx, options, config)
+		if err != nil && ghErr != nil {
+			err = fmt.Errorf("%w (GitHub: %w)", err, ghErr)
 		}
 	default:
 		fromTrim := strings.TrimSpace(options.From)
@@ -568,6 +594,8 @@ func prepareDirectURLAsset(options types.InstallOptions, sourceSlug string) (typ
 		Name:     fileName,
 		Download: sourceSlug,
 		Size:     "(unknown)",
+		SHA256:   options.SHA256,
+		SHA1:     options.SHA1,
 	}
 	return asset, sourceSlug, nil
 }
@@ -725,7 +753,7 @@ func installedPath(cfg config.Store, executable string) string {
 // replaces an existing file atomically: there is no moment without a usable
 // AppImage, and a running app keeps its open file.
 func commitAppImage(tmpPath, finalPath string) error {
-	if err := os.Chmod(tmpPath, filePermExecutable); err != nil { //nolint:gosec // G302: AppImage files must be executable
+	if err := os.Chmod(tmpPath, filePermExecutable); err != nil {
 		return fmt.Errorf("chmod: %w", err)
 	}
 	if err := os.Rename(tmpPath, finalPath); err != nil {
@@ -923,11 +951,11 @@ func removeBinPath(binFile string) error {
 //
 // Parameters:
 //   - config: The appman configuration containing store paths.
-//   - silent: If true, suppresses interactive prompts (uses default selections).
+//   - dryRun: If true, only reports available updates.
 //
 // Returns a slice of successfully updated app executable names, and any error
 // encountered during the process (individual app failures are logged but don't stop the process).
-func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool) ([]string, error) {
+func Upgrade(ctx context.Context, config config.Store, _ bool, dryRun bool) ([]string, error) {
 	cleanupOrphanTempAppImages(config)
 	apps, err := List(config)
 
@@ -939,9 +967,6 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 	if err != nil {
 		return updatedApps, fmt.Errorf("list apps: %w", err)
 	}
-
-	// Bulk update is always non-interactive (apt-like).
-	silent = true
 
 	sort.Slice(apps, func(i, j int) bool {
 		return strings.ToLower(apps[i].Executable) < strings.ToLower(apps[j].Executable)
@@ -988,43 +1013,29 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 		options := types.Options{
 			Name:       name,
 			Executable: name,
-			Silent:     silent,
+			Silent:     true, // a bulk update asks no questions
 		}
 
-		if dryRun {
-			switch {
-			case errors.Is(chk.err, errCannotCheck):
-				row(tui.Dim("·"), name, tui.Dim("no check"), tui.Dim(tui.Truncate(ver, verW)+"  no source to query without downloading"))
-				unchecked++
-			case chk.err != nil:
-				row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
-				printUpgradeError(chk.err)
-				failedApps = append(failedApps, name)
-			case chk.newVer == "":
-				row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
-				upToDate++
-			default:
-				row(tui.Cyan("↑"), name, tui.Cyan("available"),
-					tui.Dim(tui.Truncate(ver, verW)+" → ")+tui.Cyan(tui.Truncate(sanitize.String(chk.newVer), verW)))
-				availableApps = append(availableApps, name)
-			}
+		// The check is final: only an app with a newer version goes further.
+		switch {
+		case errors.Is(chk.err, errCannotCheck):
+			row(tui.Dim("·"), name, tui.Dim("no check"), tui.Dim(tui.Truncate(ver, verW)+"  no update information"))
+			unchecked++
 			continue
-		}
-
-		// For GitHub and catalog sources the check is the same one update() runs
-		// first, so its result is final unless a newer version exists.
-		if chk.definitive {
-			if chk.err != nil {
-				row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
-				printUpgradeError(chk.err)
-				failedApps = append(failedApps, name)
-				continue
-			}
-			if chk.newVer == "" {
-				row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
-				upToDate++
-				continue
-			}
+		case chk.err != nil:
+			row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
+			printUpgradeError(chk.err)
+			failedApps = append(failedApps, name)
+			continue
+		case chk.newVer == "":
+			row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
+			upToDate++
+			continue
+		case dryRun:
+			row(tui.Cyan("↑"), name, tui.Cyan("available"),
+				tui.Dim(tui.Truncate(ver, verW)+" → ")+tui.Cyan(tui.Truncate(sanitize.String(chk.newVer), verW)))
+			availableApps = append(availableApps, name)
+			continue
 		}
 
 		// Pending row without newline: the result replaces it.
@@ -1038,12 +1049,8 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 		tui.BeginPending()
 
 		var app *AppImage
-		if chk.definitive && chk.asset != nil {
-			// The check above already found the asset: do not ask the server again.
-			app, err = applySourceUpdate(ctx, options, config, chk.app, chk.asset, chk.assetVer)
-		} else {
-			app, err = update(ctx, options, config)
-		}
+		// The check above already found the asset: do not ask the server again.
+		app, err = applySourceUpdate(ctx, options, config, chk.app, chk.asset, chk.assetVer)
 		finishPendingRow()
 
 		// Ctrl+C during a download stops the whole run, not one app.
@@ -1053,9 +1060,6 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 		}
 
 		switch {
-		case err != nil && errors.Is(err, exceptions.ErrUpToDate):
-			row(tui.Dim("·"), name, tui.Dim("up to date"), tui.Dim(tui.Truncate(ver, verW)))
-			upToDate++
 		case err != nil:
 			row(tui.Red("✗"), name, tui.Red("failed"), tui.Dim(tui.Truncate(ver, verW)))
 			printUpgradeError(err)
@@ -1091,8 +1095,12 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 		fmt.Println()
 		return nil, nil
 	}
-	tui.Summary(icon, fmt.Sprintf("%s updated · %s up to date · %s",
-		tui.Bold(fmt.Sprint(len(updatedApps))), tui.Bold(fmt.Sprint(upToDate)), tui.Failed(len(failedApps))))
+	text := fmt.Sprintf("%s updated · %s up to date · %s",
+		tui.Bold(fmt.Sprint(len(updatedApps))), tui.Bold(fmt.Sprint(upToDate)), tui.Failed(len(failedApps)))
+	if unchecked > 0 {
+		text += fmt.Sprintf(" · %s not checked", tui.Bold(fmt.Sprint(unchecked)))
+	}
+	tui.Summary(icon, text)
 	if len(failedApps) > 0 {
 		fmt.Printf("  %s %s\n", tui.Dim("Failed:"), sanitize.String(strings.Join(failedApps, ", ")))
 		tui.Hint("Retry:", "appman update <appname>")
@@ -1102,15 +1110,14 @@ func Upgrade(ctx context.Context, config config.Store, silent bool, dryRun bool)
 	return updatedApps, nil
 }
 
-// errCannotCheck means the app can only be updated by AppImageUpdate/zsync,
-// which downloads while it checks, so a dry run cannot ask for the version.
+// errCannotCheck means the app came from a direct URL or a file and has no
+// update information, so nothing tells whether a newer version exists.
 var errCannotCheck = errors.New("no source to check without downloading")
 
 // updateCheck is the result of checking one app for updates.
 type updateCheck struct {
-	newVer     string // "" when up to date
-	err        error
-	definitive bool // source is GitHub or catalog: update() would run the same check
+	newVer string // "" when up to date
+	err    error
 
 	// Set when a newer version exists.
 	app      *AppImage
@@ -1168,8 +1175,7 @@ func checkAllUpdates(ctx context.Context, apps []AppImage, cfg config.Store) []u
 }
 
 // checkUpdateSource reports the newer version for one installed app without
-// downloading anything ("" when up to date), and whether the app has a GitHub
-// or catalog source, where update() runs exactly this check first.
+// downloading it ("" when up to date).
 func checkUpdateSource(ctx context.Context, options types.Options, cfg config.Store) (chk updateCheck) {
 	app, err := loadAppFromIndex(options, cfg)
 	if err != nil {
@@ -1180,20 +1186,13 @@ func checkUpdateSource(ctx context.Context, options types.Options, cfg config.St
 	}
 	normalizeSourceMetadata(app)
 
-	switch app.Source.Identifier {
-	case SourceGitHub, SourceAppmanIndex:
-		chk.definitive = true
-	case SourceDirectURL:
-		if _, _, ok := parseGitHubRepoFromURL(app.Source.Meta.Slug); !ok {
-			return updateCheck{err: errCannotCheck}
-		}
-	default:
-		if hasUpd, _ := checkIfUpdateInformationExists(app.Filepath); hasUpd {
+	if app.Source.Identifier == SourceDirectURL {
+		if info, _ := readUpdateInfo(app.Filepath); info == "" {
 			return updateCheck{err: errCannotCheck}
 		}
 	}
 
-	asset, ver, err := checkForNewerVersion(ctx, app, options, cfg)
+	asset, ver, err := checkInstalledApp(ctx, app, options, cfg)
 	if err != nil {
 		chk.err = err
 		return chk
@@ -1253,52 +1252,16 @@ func Update(ctx context.Context, options types.Options, config config.Store) err
 	return nil
 }
 
-// RemoveAndInstall removes an existing AppImage and reinstalls it from the specified source.
-// This is used as a fallback when an AppImage lacks embedded update information,
-// particularly for GitHub releases and Appman index installations where version verification
-// isn't possible via the AppImageUpdate mechanism.
+// Reinstall installs the new version like a first install: the source, the
+// history and the install date start again.
 //
-// Parameters:
-//   - ctx: Context for HTTP requests and cancellation.
-//   - options: InstallOptions for the new installation.
-//   - config: The appman configuration containing store paths.
-//   - app: Pointer to the currently installed AppImage to be replaced.
-//
-// Returns the newly installed AppImage pointer, or an error if removal or installation fails.
-func RemoveAndInstall(ctx context.Context, options types.InstallOptions, config config.Store, app *AppImage) (*AppImage, error) {
-	// Snapshot index so we can restore metadata if reinstall fails after Remove.
-	indexPath := path.Join(config.IndexStore, app.Executable) + ".json"
-	var indexBackup []byte
-	if b, err := os.ReadFile(indexPath); err == nil {
-		indexBackup = b
+// The old version stays in place until the new file is downloaded and checked,
+// so a failed download does not remove the app.
+func Reinstall(ctx context.Context, options types.InstallOptions, config config.Store, app *AppImage) (*AppImage, error) {
+	options.UpdateInplace = true
+	if err := Install(ctx, options, config); err != nil {
+		return nil, fmt.Errorf("reinstall: %w", err)
 	}
-	oldFile := app.Filepath
-
-	err := Remove(types.RemoveOptions{Executable: app.Executable, Silent: true}, config)
-	if err != nil {
-		return nil, err
-	}
-
-	err = Install(ctx, options, config)
-	if err != nil {
-		// Best-effort: restore index JSON so the app is still visible to list/repair
-		if len(indexBackup) > 0 {
-			_ = os.MkdirAll(config.IndexStore, 0o755)
-			_ = helpers.WriteFileAtomic(indexPath, indexBackup, filePermPrivate)
-		}
-		return nil, fmt.Errorf("reinstall failed after removal: %w\n   Previous file was: %s\n   Restore: appman install %s",
-			err, oldFile, app.Executable)
-	}
-
-	// after installing, we need to resolve the name of the new app and reload from index
-	binDir := binDirPath()
-	binFile := path.Join(binDir, app.Executable)
-	app.Filepath, err = filepath.EvalSymlinks(binFile)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve symlink to %s: %w", binDir, err)
-	}
-
-	// Reload the app from index to get updated version info
 	return loadAppFromIndex(types.Options{Executable: app.Executable}, config)
 }
 
@@ -1463,69 +1426,40 @@ func update(ctx context.Context, options types.Options, config config.Store) (*A
 	// Normalize broken / incomplete source metadata before updating
 	normalizeSourceMetadata(app)
 
-	// Priority:
-	//  1. Source-based check (GitHub / catalog) — avoids hanging zsync, updates Version field
-	//  2. AppImageUpdate/zsync when .upd_info exists (unless --no-au) — only for non-GitHub sources
-	//     or when source check couldn't run
-	//  3. Direct URL → no auto-update (unless GitHub repo can be inferred)
-
-	// For GitHub/catalog sources, ALWAYS check the source API first.
-	// This avoids zsync picking up prereleases or wrong channels when the user
-	// has a stable version and only wants stable updates.
-	var sourceChecked bool
-	if app.Source.Identifier == SourceGitHub || app.Source.Identifier == SourceAppmanIndex {
-		asset, ver, cerr := checkForNewerVersion(ctx, app, options, config)
-		sourceChecked = true
-		if cerr == nil && asset != nil {
-			logger.Debugf("Source reports newer version for %s (%s) — using source update", app.Executable, ver)
-			return applySourceUpdate(ctx, options, config, app, asset, ver)
-		}
-		// No newer version found via source API (respecting --pre flag).
-		// For GitHub/catalog apps, do NOT fall back to zsync — the embedded
-		// update info may point to a different channel (e.g., prereleases).
-		// Only use zsync if explicitly requested via --use-au.
-		if !options.UseAppImageUpdate {
-			if cerr != nil {
-				// Offline or rate limited is not "up to date".
-				return app, fmt.Errorf("check for updates: %w", cerr)
-			}
-			logger.Debugf("No newer version via source for %s — skipping zsync (use --with-au to force)", app.Executable)
-			return app, exceptions.ErrUpToDate
-		}
-	}
-
-	// For non-GitHub sources, or when --use-au is explicitly set, try zsync
-	hasUpdInfo, err := checkIfUpdateInformationExists(app.Filepath)
+	asset, version, err := checkInstalledApp(ctx, app, options, config)
 	if err != nil {
-		logger.Warnf("failed to check update info: %v", err)
-		hasUpdInfo = false
+		// Offline or rate limited is not "up to date".
+		return app, fmt.Errorf("check for updates: %w", err)
 	}
-
-	tryZsync := hasUpdInfo && !options.NoAppImageUpdate
-	if options.UseAppImageUpdate && hasUpdInfo {
-		tryZsync = true
+	if asset == nil {
+		return app, exceptions.ErrUpToDate
 	}
+	return applySourceUpdate(ctx, options, config, app, asset, version)
+}
 
-	if tryZsync {
-		logger.Debugf("Trying AppImageUpdate/zsync for %s", app.Executable)
-		updated, zerr := handleAppImageUpdate(ctx, options, config, app)
-		if zerr == nil || errors.Is(zerr, exceptions.ErrUpToDate) {
-			return updated, zerr
+// checkInstalledApp returns the newer file for an app, or nil when the app is
+// current. It asks the install source or uses the update information inside the
+// AppImage.
+//
+// For GitHub and catalog apps the source comes first: the update information
+// can point to another channel, such as pre-releases. --with-au reverses the
+// order.
+func checkInstalledApp(ctx context.Context, app *AppImage, options types.Options, cfg config.Store) (*types.AppmanDlAsset, string, error) {
+	fromSource := app.Source.Identifier == SourceGitHub || app.Source.Identifier == SourceAppmanIndex
+	if options.UseAppImageUpdate || (!fromSource && !options.NoAppImageUpdate) {
+		asset, version, err := checkEmbeddedUpdate(ctx, app.Filepath)
+		switch {
+		case err == nil:
+			return asset, version, nil
+		case errors.Is(err, errNoUpdateInfo):
+			logger.Debugf("%s: %v", app.Executable, err)
+		case app.Source.Identifier == SourceDirectURL:
+			return nil, "", err // no other source to ask
+		default:
+			logger.Warnf("Update information of %s: %v; asking the install source", app.Executable, err)
 		}
-		logger.Warnf("AppImageUpdate failed (%s); falling back to source update", zerr.Error())
-		// reload app in case partial state
-		if reloaded, lerr := loadAppFromIndex(options, config); lerr == nil && reloaded != nil {
-			app = reloaded
-			normalizeSourceMetadata(app)
-		}
 	}
-
-	// If source wasn't checked yet (non-GitHub source), do it now as final fallback
-	if !sourceChecked {
-		return handleFallbackUpdate(ctx, options, config, app)
-	}
-
-	return app, exceptions.ErrUpToDate
+	return checkForNewerVersion(ctx, app, options, cfg)
 }
 
 // normalizeSourceMetadata fixes incomplete or legacy source records so updates
@@ -1627,23 +1561,11 @@ func loadAppFromIndex(options types.Options, config config.Store) (*AppImage, er
 	return app, nil
 }
 
-// handleFallbackUpdate checks the install source and updates when it has a
-// newer version.
-func handleFallbackUpdate(ctx context.Context, options types.Options, cfg config.Store, app *AppImage) (*AppImage, error) {
-	asset, version, err := checkForNewerVersion(ctx, app, options, cfg)
-	if err != nil {
-		return app, err
-	}
-	if asset == nil {
-		return app, exceptions.ErrUpToDate
-	}
-	return applySourceUpdate(ctx, options, cfg, app, asset, version)
-}
-
 // applySourceUpdate installs an asset found by checkForNewerVersion.
 func applySourceUpdate(ctx context.Context, options types.Options, cfg config.Store, app *AppImage, asset *types.AppmanDlAsset, version string) (*AppImage, error) {
 	// Refuse to install an asset that clearly belongs to a different application.
-	if asset.Name != "" && app.Executable != "" &&
+	// Update information inside the AppImage always names its own app.
+	if asset.SHA1 == "" && asset.Name != "" && app.Executable != "" &&
 		!assetBelongsToExecutable(asset.Name, app.Executable) &&
 		!sameAssetFamily(asset.Name, app.Source.Meta.AssetName) {
 		return app, fmt.Errorf(
@@ -1653,7 +1575,7 @@ func applySourceUpdate(ctx context.Context, options types.Options, cfg config.St
 
 	installOptions := buildInstallOptionsFromAsset(app, options, asset, version)
 	if options.ForceRemove {
-		return RemoveAndInstall(ctx, installOptions, cfg, app)
+		return Reinstall(ctx, installOptions, cfg, app)
 	}
 	return UpdateInPlace(ctx, installOptions, cfg, app)
 }
@@ -1782,11 +1704,14 @@ func checkAppmanIndexForNewerVersion(ctx context.Context, app *AppImage, options
 		if errors.Is(err, exceptions.ErrNoReleaseFound) || errors.Is(err, exceptions.ErrSilenceRequested) {
 			return nil, "", nil
 		}
+		// The catalog has no release data: use its GitHub link.
+		if gh := lookupCatalogGitHubSlug(ctx, name, cfg); gh != "" {
+			onGitHub := *app
+			onGitHub.Source.Meta.Slug = gh
+			return checkGitHubForNewerVersion(ctx, &onGitHub, options)
+		}
 		return nil, "", err
 	}
-
-	// Prefer asset matching stored pattern / name when multiple exist after SelectFirst
-	// (SelectFirst already returns one asset; pattern is best-effort for future improvements)
 
 	if !helpers.IsNewer(app.Version, result.Version, app.UpdatedAt, result.UpdatedAt, options.Force) {
 		return nil, "", nil
@@ -1801,12 +1726,15 @@ func checkAppmanIndexForNewerVersion(ctx context.Context, app *AppImage, options
 // treating a download URL as a GitHub owner/repo slug causes 404 errors.
 func buildInstallOptionsFromAsset(app *AppImage, options types.Options, asset *types.AppmanDlAsset, version string) types.InstallOptions {
 	opts := types.InstallOptions{
-		Name:       app.Executable,
-		From:       asset.Download,
-		Executable: strings.Trim(app.Executable, " "),
-		FromGithub: false, // From is a direct download URL, not a repo slug
-		Silent:     options.Silent,
-		Version:    version,
+		Name:        app.Executable,
+		From:        asset.Download,
+		Executable:  strings.Trim(app.Executable, " "),
+		FromGithub:  false, // From is a direct download URL, not a repo slug
+		Silent:      options.Silent,
+		Version:     version,
+		SHA256:      asset.SHA256,
+		SHA1:        asset.SHA1,
+		DoNotFilter: options.DoNotFilter,
 	}
 	// Preserve integration only if the .desktop file still exists (user may have deleted it)
 	if app.Integrated && app.DesktopFile != "" && helpers.CheckIfFileExists(app.DesktopFile) {
@@ -1816,137 +1744,6 @@ func buildInstallOptionsFromAsset(app *AppImage, options types.Options, asset *t
 		opts.ForceIntegrate = false
 	}
 	return opts
-}
-
-func handleAppImageUpdate(ctx context.Context, _ types.Options, config config.Store, app *AppImage) (*AppImage, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	logger.Debugf("Creating new updater instance from %s", app.Filepath)
-	// AppImageUpdate prints its own progress.
-	tui.BreakPending()
-
-	oldPath := app.Filepath
-	type zsyncOut struct {
-		path string
-		err  error
-	}
-	done := make(chan struct{})
-	ch := make(chan zsyncOut, 1)
-	go func() {
-		select {
-		case <-done:
-			return
-		default:
-		}
-		updater, err := au.NewUpdaterFor(oldPath)
-		if err != nil {
-			select {
-			case ch <- zsyncOut{err: err}:
-			case <-done:
-			}
-			return
-		}
-		logger.Debugf("Checking for updates")
-		hasUpdates, err := updater.Lookup()
-		if err != nil {
-			select {
-			case ch <- zsyncOut{err: err}:
-			case <-done:
-			}
-			return
-		}
-		if !hasUpdates {
-			select {
-			case ch <- zsyncOut{err: exceptions.ErrUpToDate}:
-			case <-done:
-			}
-			return
-		}
-		logger.Debugf("Downloading updates for %s", app.Executable)
-		newFileName, err := updater.Download()
-		if err != nil {
-			select {
-			case ch <- zsyncOut{err: fmt.Errorf("download update: %w", err)}:
-			case <-done:
-			}
-			return
-		}
-		select {
-		case ch <- zsyncOut{path: newFileName}:
-		case <-done:
-		}
-	}()
-
-	timeout := 90 * time.Second
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	var newFileName string
-	select {
-	case <-ctx.Done():
-		close(done)
-		return app, fmt.Errorf("AppImageUpdate cancelled — try: appman update %s --no-au", app.Executable)
-	case <-timer.C:
-		close(done)
-		return app, fmt.Errorf("AppImageUpdate timed out after %s — try: appman update %s --no-au", timeout, app.Executable)
-	case out := <-ch:
-		if out.err != nil {
-			return app, out.err
-		}
-		newFileName = out.path
-	}
-
-	fmt.Print("\n")
-	app.Filepath = newFileName
-	app.UpdatedAt = helpers.NowRFC3339()
-	// zsync often leaves Version unchanged — refresh from GitHub when possible
-	refreshVersionFromSource(app)
-
-	// Keep ~/.local/bin/<executable> pointing at the updated file (zsync may write a new path).
-	if _, err := createBinSymlink(types.InstallOptions{Executable: app.Executable, Silent: true}, config, newFileName); err != nil {
-		logger.Warnf("Failed to refresh bin symlink after zsync: %v", err)
-	}
-
-	// Get new file size
-	fileInfo, _ := os.Stat(app.Filepath)
-	if fileInfo != nil {
-		app.Size = formatBytes(fileInfo.Size())
-	}
-
-	desktopFileExists := app.DesktopFile != "" && helpers.CheckIfFileExists(app.DesktopFile)
-	wasIntegrated := app.Integrated && desktopFileExists
-	_ = os.Remove(app.IconPath)
-	_ = os.Remove(app.DesktopFile)
-	app.ExtractThumbnail(config.IconStore)
-	if wasIntegrated {
-		app.forceIntegrate = true
-		app.Integrated = true
-	} else {
-		app.skipIntegratePrompt = true
-		app.Integrated = false
-	}
-	if err := app.ProcessDesktopFile(config); err != nil {
-		logger.Warnf("Desktop integration skipped after zsync for %s: %v", app.Executable, err)
-		tui.BreakPending()
-		fmt.Printf("%s  Desktop integration skipped (%s)\n", tui.Yellow("!"), err.Error())
-		app.Integrated = false
-	}
-
-	// Record history when version is known
-	app.UpdateHistory = appendHistoryUpdate(normalizeHistoryEntries(app.UpdateHistory), app.Version, app.UpdatedAt, app.Size)
-
-	if err := validateUpdateApplied(nil, app, app.Version); err != nil {
-		return app, err
-	}
-	if err := writeIndexFile(app, types.InstallOptions{Executable: app.Executable}, config); err != nil {
-		return app, fmt.Errorf("write index: %w", err)
-	}
-	// zsync writes the new version next to the old one when the name changes.
-	if filepath.Clean(oldPath) != filepath.Clean(newFileName) && helpers.IsWithin(config.LocalStore, oldPath) {
-		_ = os.Remove(oldPath)
-	}
-	return app, nil
 }
 
 // appendHistoryUpdate appends an "update" event for the version that is now installed.
@@ -1974,57 +1771,6 @@ func appendHistoryUpdate(history []UpdateEntry, version, updatedAt, size string)
 		Size:      size,
 		Action:    HistoryActionUpdate,
 	})
-}
-
-// refreshVersionFromSource updates app.Version from GitHub latest release when possible.
-func refreshVersionFromSource(app *AppImage) {
-	if app == nil || app.Source.Identifier != SourceGitHub {
-		return
-	}
-	slug := strings.TrimSpace(app.Source.Meta.Slug)
-	if slug == "" || strings.Count(slug, "/") != 1 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	result, err := index.GitHubFetchLatestReleaseOpts(ctx, index.GitHubFetchOptions{
-		Slug:               slug,
-		PreferredAssetName: app.Source.Meta.AssetName,
-		AssetPattern:       app.Source.Meta.AssetPattern,
-	})
-	if err != nil || result.Version == "" {
-		return
-	}
-	if app.Version != result.Version {
-		logger.Debugf("Refreshed version for %s: %s → %s", app.Executable, app.Version, result.Version)
-		app.Version = result.Version
-	}
-	if result.UpdatedAt != "" {
-		app.UpdatedAt = result.UpdatedAt
-	}
-}
-
-// checkIfUpdateInformationExists checks if the appimage contains Update Information
-// adapted directly from https://github.com/AppImageCrafters/appimage-update
-func checkIfUpdateInformationExists(f string) (bool, error) {
-	elfFile, err := elf.Open(f)
-	if err != nil {
-		return false, fmt.Errorf("unable to open target %q: %w", f, err)
-	}
-	defer func() { _ = elfFile.Close() }()
-
-	// Section returns nil when the binary has no such section.
-	updInfo := elfFile.Section(".upd_info")
-	if updInfo == nil {
-		return false, nil
-	}
-
-	sectionData, err := updInfo.Data()
-	if err != nil {
-		return false, nil //nolint:nilerr // unreadable update information means there is none to use
-	}
-
-	return bytes.IndexByte(sectionData, 0) > 0, nil
 }
 
 // Remove uninstalls an AppImage and cleans up all associated system integration.
@@ -2323,18 +2069,10 @@ func lookupCatalogGitHubSlug(ctx context.Context, name string, cfg config.Store)
 		if strings.ToLower(e.Name) != name {
 			continue
 		}
+		// Some entries have only a download link, which can also point to GitHub.
 		for _, l := range e.Links {
-			if strings.EqualFold(l.Type, "GitHub") && l.URL != "" {
-				u := strings.TrimPrefix(l.URL, "https://github.com/")
-				u = strings.TrimPrefix(u, "http://github.com/")
-				u = strings.Trim(u, "/")
-				parts := strings.Split(u, "/")
-				if len(parts) >= 2 {
-					return parts[0] + "/" + parts[1]
-				}
-				if strings.Count(u, "/") == 1 {
-					return u
-				}
+			if owner, repo, ok := parseGitHubRepoFromURL(l.URL); ok {
+				return owner + "/" + repo
 			}
 		}
 	}

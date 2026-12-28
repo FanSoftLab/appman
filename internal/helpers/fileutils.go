@@ -47,7 +47,7 @@ func CopyFile(src, dst string) (int64, error) {
 
 	defer func() { _ = source.Close() }()
 
-	destination, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	destination, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G302: the copy can be an AppImage, which must be executable
 	if err != nil {
 		return 0, err
 	}

@@ -35,6 +35,9 @@ type InstallOptions struct {
 	// (e.g. during fallback updates) so the index is written with correct metadata.
 	Version   string
 	UpdatedAt string
+	// SHA256 and SHA1 are the expected checksums of a direct download, in hex.
+	SHA256 string
+	SHA1   string
 	// ForceIntegrate: create desktop entries without prompting.
 	// SkipIntegrate: do not create desktop entries and do not prompt.
 	// When both are false, config.Integrate (yes/no/ask) applies.

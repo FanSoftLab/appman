@@ -12,6 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +23,7 @@ import (
 	"appman/internal/githubutil"
 	"appman/internal/helpers"
 	"appman/types"
-	"github.com/google/go-github/v31/github"
+	"github.com/google/go-github/v88/github"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -34,7 +37,7 @@ var sfGroup singleflight.Group
 
 // newGitHubClient returns a go-github client with a bounded HTTP timeout
 // and optional authentication via GITHUB_TOKEN / GH_TOKEN / APPMAN_GITHUB_TOKEN.
-func newGitHubClient() *github.Client {
+func newGitHubClient() (*github.Client, error) {
 	return githubutil.NewClient(githubHTTPTimeout)
 }
 
@@ -117,7 +120,7 @@ func pickBestGitHubAsset(assets []*github.ReleaseAsset, preferredName string, pa
 		if a == nil || a.Name == nil {
 			continue
 		}
-		if isAppImageAsset(*a.Name) {
+		if isAppImageAsset(*a.Name) && !helpers.IsForeignArch(*a.Name) {
 			appImages = append(appImages, a)
 		}
 	}
@@ -325,7 +328,10 @@ func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (typ
 	ctx, cancel := withGitHubTimeout(ctx)
 	defer cancel()
 
-	client := newGitHubClient()
+	client, err := newGitHubClient()
+	if err != nil {
+		return types.InstallResult{}, err
+	}
 	logger.Debugf("Fetching release from %s/%s (tag=%q prerelease=%v)", owner, repo, opts.Tag, opts.AllowPrerelease)
 
 	var release *github.RepositoryRelease
@@ -356,8 +362,10 @@ func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (typ
 		} else if resp != nil && resp.StatusCode == http.StatusNotFound {
 			// Repo has no formal "latest" release — fall through to list
 			logger.Debugf("GetLatestRelease 404 for %s/%s, trying ListReleases", owner, repo)
+		} else if githubutil.IsRateLimit(err) {
+			return types.InstallResult{}, fmt.Errorf("github latest release: %w", err)
 		} else if err != nil {
-			// Network / rate limit — still try short list before failing
+			// The full release can be too large or slow: try the short list.
 			logger.Debugf("GetLatestRelease failed for %s/%s: %v", owner, repo, err)
 		}
 	}
@@ -398,7 +406,7 @@ func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (typ
 				"no AppImage matching previous asset %q in latest release (refusing to install a different app)",
 				opts.PreferredAssetName)
 		}
-		return types.InstallResult{}, errors.New("no AppImage asset found in latest release")
+		return types.InstallResult{}, fmt.Errorf("the release has no AppImage for this computer (%s)", runtime.GOARCH)
 	}
 
 	publishedAt := ""
@@ -417,10 +425,55 @@ func ghFetchLatestReleaseOpts(ctx context.Context, opts GitHubFetchOptions) (typ
 			Name:     asset.GetName(),
 			Download: asset.GetBrowserDownloadURL(),
 			Size:     size,
+			SHA256:   sha256Digest(asset),
 		},
 		Version:   release.GetTagName(),
 		UpdatedAt: publishedAt,
 	}, nil
+}
+
+// GitHubReleaseFile finds a file by glob pattern in a release. An empty tag
+// means the latest stable release. The result has no checksum of the AppImage.
+func GitHubReleaseFile(ctx context.Context, slug, tag, pattern string) (types.InstallResult, error) {
+	owner, repo, err := parseGitHubSlug(slug)
+	if err != nil {
+		return types.InstallResult{}, err
+	}
+	ctx, cancel := withGitHubTimeout(ctx)
+	defer cancel()
+	client, err := newGitHubClient()
+	if err != nil {
+		return types.InstallResult{}, err
+	}
+
+	var release *github.RepositoryRelease
+	if tag == "" {
+		release, _, err = client.Repositories.GetLatestRelease(ctx, owner, repo)
+	} else {
+		release, _, err = client.Repositories.GetReleaseByTag(ctx, owner, repo, tag)
+	}
+	if err != nil {
+		return types.InstallResult{}, fmt.Errorf("github release of %s: %w", slug, err)
+	}
+	for _, a := range release.Assets {
+		if ok, _ := path.Match(pattern, a.GetName()); ok {
+			return types.InstallResult{
+				Asset:   types.AppmanDlAsset{Name: a.GetName(), Download: a.GetBrowserDownloadURL()},
+				Version: release.GetTagName(),
+			}, nil
+		}
+	}
+	return types.InstallResult{}, fmt.Errorf("release %s of %s has no file %q", release.GetTagName(), slug, pattern)
+}
+
+// sha256Digest returns the checksum that GitHub calculated for an asset, or ""
+// for assets uploaded before GitHub had checksums.
+func sha256Digest(a *github.ReleaseAsset) string {
+	sum, ok := strings.CutPrefix(a.GetDigest(), "sha256:")
+	if !ok {
+		return ""
+	}
+	return sum
 }
 
 // GitHubSurveyUserReleases fetches releases from a GitHub repository and prompts the user
@@ -449,7 +502,10 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 	logger.Debugf("Creating github client")
 
-	client := newGitHubClient()
+	client, err := newGitHubClient()
+	if err != nil {
+		return types.InstallResult{}, err
+	}
 
 	owner, repo, err := parseGitHubSlug(options.From)
 	if err != nil {
@@ -465,13 +521,19 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 		return types.InstallResult{}, err
 	}
 
-	var tags []string
-	for k := range releases {
-		tags = append(tags, releases[k].GetTagName())
+	if len(releases) == 0 {
+		return types.InstallResult{}, fmt.Errorf("no releases found for %s/%s", owner, repo)
 	}
 
+	// Offer only releases that can be installed.
+	var tags []string
+	for _, r := range releases {
+		if slices.ContainsFunc(r.Assets, func(a *github.ReleaseAsset) bool { return isAppImageAsset(a.GetName()) }) {
+			tags = append(tags, r.GetTagName())
+		}
+	}
 	if len(tags) == 0 {
-		return types.InstallResult{}, fmt.Errorf("no releases found for %s/%s", owner, repo)
+		return types.InstallResult{}, fmt.Errorf("the latest %d releases of %s/%s have no AppImage", len(releases), owner, repo)
 	}
 
 	// Loop to allow going back from asset selection to release selection
@@ -494,25 +556,18 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 
 		var assets []string
 
-		for i := range release.Assets {
-			if release.Assets[i].Name == nil {
-				continue
-			}
-			name := *release.Assets[i].Name
-			if strings.HasSuffix(strings.ToLower(name), ".appimage") {
-				assets = append(assets, name)
+		for _, a := range release.Assets {
+			if isAppImageAsset(a.GetName()) && (options.DoNotFilter || !helpers.IsForeignArch(a.GetName())) {
+				assets = append(assets, a.GetName())
 			}
 		}
-
 		if len(assets) == 0 {
-			// No AppImage in this release — offer to pick another release
-			fmt.Printf("!  Release %s has no AppImage assets.\n", releaseUserResponse)
-			if options.SelectFirst || options.Silent {
-				return types.InstallResult{}, fmt.Errorf(
-					"release %s has no AppImage assets in %s/%s",
-					releaseUserResponse, owner, repo)
+			// All files are for other computers: show them, the user decides.
+			for _, a := range release.Assets {
+				if isAppImageAsset(a.GetName()) {
+					assets = append(assets, a.GetName())
+				}
 			}
-			continue // back to release selection
 		}
 
 		// Asset selection loop - can go back to release selection
@@ -550,6 +605,7 @@ func GitHubSurveyUserReleases(ctx context.Context, options types.InstallOptions,
 					Name:     assetGitHub.GetName(),
 					Download: assetGitHub.GetBrowserDownloadURL(),
 					Size:     strconv.Itoa(assetGitHub.GetSize()/1_000_000) + " MB",
+					SHA256:   sha256Digest(assetGitHub),
 				},
 				Version:   releaseUserResponse,
 				UpdatedAt: publishedAt,

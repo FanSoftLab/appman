@@ -84,7 +84,6 @@ func TestSearchAccuracy(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -236,7 +235,6 @@ func TestPositionScoring(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -270,7 +268,6 @@ func TestCategoryHierarchyFilter(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -331,7 +328,6 @@ func TestQueryExpansion(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -375,7 +371,6 @@ func TestSuggestions(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -434,7 +429,6 @@ func TestDiversification(t *testing.T) {
 	}
 
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	err := e.BuildIndex(apps)
@@ -469,7 +463,7 @@ func TestDiversification(t *testing.T) {
 func TestSearchKeepsAllMatches(t *testing.T) {
 	apps := generateTestApps(3000)
 	apps[2999].Name = "Needle"
-	e := NewSearchEngine(EngineOptions{CacheMode: CacheModeDisabled, MaxCandidates: 10})
+	e := NewSearchEngine(EngineOptions{MaxCandidates: 10})
 	if err := e.BuildIndex(apps); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +478,7 @@ func TestSearchKeepsAllMatches(t *testing.T) {
 }
 
 func TestSearchWithoutIndex(t *testing.T) {
-	e := NewSearchEngine(EngineOptions{CacheMode: CacheModeDisabled})
+	e := NewSearchEngine(EngineOptions{})
 	if err := e.BuildIndex(nil); err != nil {
 		t.Fatal(err)
 	}

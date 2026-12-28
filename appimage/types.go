@@ -371,6 +371,32 @@ func desktopExec(p string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`).Replace(p) + `"`
 }
 
+// actionExec replaces the program in the Exec line of a desktop action and
+// keeps its arguments: "app --new-window" becomes "/path/to/app --new-window".
+func actionExec(binFile, line string) string {
+	rest := strings.TrimSpace(line)
+	next := func() (word string) {
+		if quoted, ok := strings.CutPrefix(rest, `"`); ok {
+			word, rest, _ = strings.Cut(quoted, `"`)
+		} else {
+			word, rest, _ = strings.Cut(rest, " ")
+		}
+		rest = strings.TrimSpace(rest)
+		return word
+	}
+
+	prefix := ""
+	word := next()
+	if path.Base(word) == "env" {
+		// "env NAME=value app": keep the variables.
+		prefix = "env "
+		for word = next(); strings.Contains(word, "="); word = next() {
+			prefix += desktopExec(word) + " "
+		}
+	}
+	return strings.TrimSpace(prefix + desktopExec(binFile) + " " + rest)
+}
+
 // ProcessDesktopFile extracts the desktop file, adds appimage
 // specific keys, and updates them.
 func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
@@ -443,6 +469,7 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	}
 
 	appimage.Integrated = true
+	appimage.ExtractThumbnail(cfg.IconStore)
 
 	appImageIcon := desktopEntry.Key("Icon").String()
 	desktopEntry.Key(appmanIDKey).SetValue(appimage.Executable)
@@ -464,6 +491,14 @@ func (appimage *AppImage) ProcessDesktopFile(cfg config.Store) error {
 	binFile := path.Join(binDirPath(), appimage.Executable)
 	desktopEntry.Key("Exec").SetValue(desktopExec(binFile) + " %U")
 	desktopEntry.Key("TryExec").SetValue(binFile)
+	// With D-Bus activation the desktop ignores Exec and looks for a service
+	// file that appman does not install.
+	desktopEntry.DeleteKey("DBusActivatable")
+	for _, section := range desktopFile.Sections() {
+		if strings.HasPrefix(section.Name(), "Desktop Action ") && section.HasKey("Exec") {
+			section.Key("Exec").SetValue(actionExec(binFile, section.Key("Exec").String()))
+		}
+	}
 
 	tempDesktopDir := path.Join(cfg.LocalStore, "desktop")
 

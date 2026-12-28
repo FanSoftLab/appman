@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -29,24 +28,8 @@ import (
 
 // NewSearchEngine creates a new search engine with the given options.
 func NewSearchEngine(mirror string, opts EngineOptions) (*Engine, error) {
-	cachePath := opts.CachePath
-	if cachePath == "" && opts.CacheMode == engine.CacheModeFile {
-		cfgPath, err := config.GetPath()
-		if err != nil {
-			return nil, fmt.Errorf("config path: %w", err)
-		}
-		cacheDir := filepath.Dir(cfgPath)
-		cachePath = filepath.Join(cacheDir, "search-index.msgpack")
-	}
-
-	// Compute index version from mirror URL for cache invalidation
-	indexVersion := computeIndexVersion(mirror)
-
 	engineOpts := engine.EngineOptions{
 		ScoringWeights: opts.ScoringWeights,
-		CacheMode:      opts.CacheMode,
-		CachePath:      cachePath,
-		IndexVersion:   indexVersion,
 		MaxCandidates:  opts.MaxCandidates,
 		EnableFuzzy:    opts.EnableFuzzy,
 	}
@@ -54,10 +37,8 @@ func NewSearchEngine(mirror string, opts EngineOptions) (*Engine, error) {
 	eng := engine.NewSearchEngine(engineOpts)
 
 	e := &Engine{
-		mirror:       mirror,
-		engine:       eng,
-		cachePath:    cachePath,
-		indexVersion: indexVersion,
+		mirror: mirror,
+		engine: eng,
 	}
 
 	return e, nil
@@ -65,16 +46,12 @@ func NewSearchEngine(mirror string, opts EngineOptions) (*Engine, error) {
 
 // Engine is the main search engine interface.
 type Engine struct {
-	mirror       string
-	engine       *engine.SearchEngine
-	cachePath    string
-	indexVersion string
+	mirror string
+	engine *engine.SearchEngine
 }
 
 // EngineOptions configures the search engine.
 type EngineOptions struct {
-	CacheMode      engine.CacheMode
-	CachePath      string
 	MaxCandidates  int
 	EnableFuzzy    bool
 	ScoringWeights *engine.ScoringWeights
@@ -83,8 +60,6 @@ type EngineOptions struct {
 // DefaultEngineOptions returns default engine options.
 func DefaultEngineOptions() EngineOptions {
 	return EngineOptions{
-		// Building the index takes a few milliseconds, less than reading it back.
-		CacheMode:      engine.CacheModeDisabled,
 		MaxCandidates:  1000,
 		EnableFuzzy:    false, // strict text match — list shrinks to real hits
 		ScoringWeights: nil,   // use defaults
@@ -563,7 +538,7 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		case 27: // Esc — clear TUI so shell prompt is clean
 			fmt.Print(clear)
 			fmt.Print(showCursor)
-			term.Restore(fd, oldState)
+			_ = term.Restore(fd, oldState)
 			return exceptions.ErrUserAborted
 		case 21: // Ctrl+U — clear the query
 			if query != "" {
@@ -581,7 +556,7 @@ func runFuzzyFinder(eng *Engine, apps []types.AppmanIndex, categoryFilter string
 		case 3: // Ctrl+C — clear TUI so shell prompt is clean
 			fmt.Print(clear)
 			fmt.Print(showCursor)
-			term.Restore(fd, oldState)
+			_ = term.Restore(fd, oldState)
 			return exceptions.ErrInterrupt
 		default:
 			// UTF-8 / Cyrillic / any printable Unicode (raw mode may deliver multi-byte)
@@ -710,13 +685,6 @@ func splitPreviewLines(str string, size int) []string {
 		size = 40
 	}
 	return tui.Wrap(str, size)
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 // RunSearchByName runs a non-interactive search by name.
@@ -1242,13 +1210,4 @@ func appMatchesCategoryFilter(app types.AppmanIndex, filter string) bool {
 		}
 	}
 	return false
-}
-
-func computeIndexVersion(mirror string) string {
-	// Simple version based on mirror URL
-	h := uint32(2166136261)
-	for _, b := range []byte(mirror) {
-		h = (h ^ uint32(b)) * 16777619
-	}
-	return fmt.Sprintf("%x", h)
 }

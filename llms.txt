@@ -12,7 +12,7 @@ Appman is a delightful command-line package manager for AppImages on Linux. It s
 ## Key Features
 
 - **Multi-source installation**: Appman catalog, GitHub releases, direct URLs, local files
-- **Automatic updates**: Delta updates via AppImageUpdate (zsync), fallback to full reinstall
+- **Automatic updates**: Checks GitHub, the catalog or the update information inside the AppImage, and verifies checksums
 - **Background daemon**: `appmand` systemd service for periodic update checks
 - **Interactive search**: Fuzzy finder for discovering AppImages
 - **Desktop integration**: Creates .desktop files, icons, and ~/.local/bin symlinks
@@ -47,7 +47,6 @@ git clone https://github.com/FanSoftLab/appman.git && cd appman && go build -o a
 | `search` | | Interactive fuzzy search |
 | `init` | | Interactive configuration |
 | `daemon` | `d` | Run/update daemon (appmand) |
-| `self-update` | | Update appman itself |
 
 ## Common Usage
 
@@ -153,8 +152,7 @@ golangci-lint run
 |---------|---------|
 | urfave/cli/v2 | CLI framework |
 | survey/v2 | Interactive prompts |
-| go-github/v31 | GitHub API |
-| appimage-update | Delta updates (zsync) |
+| go-github/v88 | GitHub API |
 | fatih/color | Terminal colors |
 | adrg/xdg | XDG directory paths |
 | gopkg.in/ini.v1 | INI config parsing |

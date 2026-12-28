@@ -143,6 +143,7 @@ type InstallHints struct {
 	From       string
 	FromGithub bool
 	Version    string
+	SHA256     string
 }
 
 // ToInstallHints converts entry to install routing.
@@ -151,6 +152,7 @@ func ToInstallHints(e Entry) InstallHints {
 		Name:       firstNonEmpty(e.Executable, e.ID, e.Name),
 		Executable: firstNonEmpty(e.Executable, e.ID, e.Name),
 		Version:    e.Version,
+		SHA256:     e.Source.SHA256,
 	}
 	switch strings.ToLower(e.Source.Type) {
 	case "github":

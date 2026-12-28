@@ -31,22 +31,15 @@ export GITHUB_TOKEN=ghp_your_token_here
 appman config --set github_token=ghp_your_token_here
 ```
 
-## --force-remove Fails
+## Embedded Update Information Fails
 
-**Symptom:** Update with `--force-remove` fails, app is removed but reinstall fails.
+**Symptom:** The error starts with "update information:".
 
-**Recovery:**
+**Cause:** The address in the AppImage does not work, does not use HTTPS, or the `.zsync` file is damaged.
+
+**Fix:** Set a source for the app, then update it:
 ```bash
-appman install <appname>
-```
-Index metadata is restored automatically when possible.
-
-## zsync/AppImageUpdate Fails
-
-**Symptom:** Delta update fails with zsync error.
-
-**Fix:** Use full download instead:
-```bash
+appman repair <appname> --github --from owner/repo
 appman update <appname> --no-au
 ```
 

@@ -433,7 +433,7 @@ func TestNormalizeTopicsTypes(t *testing.T) {
 				t.Errorf("normalizeTopics length = %d, want %d", len(result), len(tc.expected))
 			}
 			for i, v := range tc.expected {
-				if i < len(result) && strings.ToLower(result[i]) != strings.ToLower(v) {
+				if i < len(result) && !strings.EqualFold(result[i], v) {
 					t.Errorf("normalizeTopics[%d] = %q, want %q (case-insensitive)", i, result[i], v)
 				}
 			}

@@ -34,8 +34,12 @@ func TestMain(m *testing.M) {
 }
 
 func fakeExtract() {
+	if mark := os.Getenv("FAKE_APPIMAGE_MARK"); mark != "" {
+		_ = os.WriteFile(mark, nil, 0o600)
+	}
 	_ = os.MkdirAll("squashfs-root", 0o755)
-	_ = os.WriteFile("squashfs-root/app.desktop", []byte("[Desktop Entry]\nName=App\n"), 0o600)
+	_ = os.WriteFile("squashfs-root/app.desktop", []byte("[Desktop Entry]\nName=App\nExec=app %U\n"+
+		"DBusActivatable=true\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=app --new-window\n"), 0o600)
 	_ = os.Symlink("../../secret", "squashfs-root/escape")
 	_ = os.Symlink("..", "squashfs-root/up")
 	_ = os.Symlink("loop", "squashfs-root/loop")
@@ -310,8 +314,8 @@ func TestUpdateInformationMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := checkIfUpdateInformationExists(self); ok || err != nil {
-		t.Errorf("got %v, %v", ok, err)
+	if info, err := readUpdateInfo(self); info != "" || err != nil {
+		t.Errorf("got %q, %v", info, err)
 	}
 }
 

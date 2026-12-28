@@ -66,7 +66,6 @@ func BenchmarkScorer(b *testing.B) {
 func BenchmarkSearch(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -85,7 +84,6 @@ func BenchmarkSearch(b *testing.B) {
 func BenchmarkSearchWithFilter(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -113,17 +111,6 @@ func BenchmarkFilterEngine(b *testing.B) {
 	}
 }
 
-// BenchmarkCacheSerialize benchmarks cache serialization.
-func BenchmarkCacheSerialize(b *testing.B) {
-	apps := generateTestApps(5000)
-	idx := buildTestIndex(apps)
-	cache := NewCache(CacheModeMemory, "", "test")
-	b.ResetTimer()
-	for b.Loop() {
-		cache.Save(idx)
-	}
-}
-
 // BenchmarkLevenshteinDistance benchmarks edit distance computation.
 func BenchmarkLevenshteinDistance(b *testing.B) {
 	pairs := [][2]string{
@@ -146,7 +133,6 @@ func BenchmarkLevenshteinDistance(b *testing.B) {
 func BenchmarkSuggestions(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)
@@ -163,7 +149,6 @@ func BenchmarkSuggestions(b *testing.B) {
 func BenchmarkBM25Scoring(b *testing.B) {
 	apps := generateTestApps(5000)
 	e := NewSearchEngine(EngineOptions{
-		CacheMode:     CacheModeDisabled,
 		MaxCandidates: 1000,
 	})
 	e.BuildIndex(apps)

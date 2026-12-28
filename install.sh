@@ -145,8 +145,26 @@ download_release() {
 		rm -f "$tmp"
 		die "No release binary for ${os}-${arch}. Build from source: https://github.com/FanSoftLab/appman#install"
 	fi
+	verify_release "$tmp" "${BIN_NAME}-${os}-${arch}"
 	chmod +x "$tmp"
 	echo "$tmp"
+}
+
+# verify_release compares a downloaded file with checksums.txt of the release.
+verify_release() {
+	local file="$1" name="$2" want got
+	command -v sha256sum >/dev/null 2>&1 || { rm -f "$file"; die "sha256sum is required to check ${name}"; }
+	want="$(curl -fsSL "${RELEASES_URL}/checksums.txt" | awk -v n="$name" '$2 == n { print $1 }')" || want=""
+	got="$(sha256sum "$file" | cut -d ' ' -f 1)"
+	if [[ -z "$want" ]]; then
+		rm -f "$file"
+		die "No checksum for ${name} in ${RELEASES_URL}/checksums.txt"
+	fi
+	if [[ "$got" != "$want" ]]; then
+		rm -f "$file"
+		die "Checksum mismatch for ${name}: got ${got}, want ${want}"
+	fi
+	log_ok "Checksum is correct"
 }
 
 [[ "$(uname -s)" == Linux ]] || die "appman runs only on Linux"

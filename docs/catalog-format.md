@@ -27,7 +27,6 @@ The official catalog is fetched from `MirrorRoot` (default: `https://g.srev.in/g
           "version": "120.0",
           "url": "https://.../firefox-120.0-x86_64.AppImage",
           "arch": "x86_64",
-          "sha256": "...",
           "upd_info": "..."
         }
       },
@@ -111,6 +110,16 @@ Added via `appman catalog add <url|github-repo|path> [--name ID]`.
       }
     }
   }
+}
+```
+
+For a direct download, use `"type": "url"`. The optional `sha256` protects the file: appman refuses a download with another checksum.
+
+```json
+"source": {
+  "type": "url",
+  "url": "https://example.com/MyApp-x86_64.AppImage",
+  "sha256": "<64 hex digits>"
 }
 ```
 

@@ -92,14 +92,6 @@ func trunc(s string, max int) string {
 	return string(r[:max-1]) + "…"
 }
 
-// minInt returns the minimum of two integers.
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // maxInt returns the maximum of two integers.
 func maxInt(a, b int) int {
 	if a > b {

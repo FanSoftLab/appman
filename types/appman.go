@@ -15,6 +15,9 @@ type AppmanDlAsset struct {
 	Name     string `json:"name"`
 	Download string `json:"download"`
 	Size     string `json:"size"`
+	// SHA256 and SHA1 are the expected checksums in hex. Empty means unknown.
+	SHA256 string `json:"sha256,omitempty"`
+	SHA1   string `json:"-"`
 }
 
 // GetBaseName returns the base filename used when storing the AppImage.

@@ -47,7 +47,7 @@ appman/
 
 **Operations:**
 - **Install** — Downloads AppImage, extracts icon, creates desktop entry, symlinks to `~/.local/bin`
-- **Update** — Uses AppImageUpdate (zsync) when available, falls back to source (GitHub/catalog)
+- **Update** — Asks the source (GitHub/catalog). Apps from a URL or a file use the update information inside the AppImage
 - **Remove** — Cleans up AppImage, icon, desktop file, index, symlink
 - **Upgrade** — Bulk update all installed apps (non-interactive)
 - **Repair** — Fixes source metadata for automatic updates
@@ -179,8 +179,7 @@ main.go (urfave/cli) → Command Handler (cli.go)
 |---------|---------|
 | `urfave/cli/v2` | CLI framework |
 | `survey/v2` | Interactive prompts |
-| `go-github/v31` | GitHub API |
-| `appimage-update` | zsync delta updates |
+| `go-github/v88` | GitHub API |
 | `beeep` | Desktop notifications |
 | `progressbar/v3` | Download progress |
 | `xdg` | XDG directory spec |

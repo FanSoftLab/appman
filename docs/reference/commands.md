@@ -61,11 +61,11 @@ appman update <app-name> [flags]
 |------|-------|-------------|
 | `--executable` | | Executable name (unique identifier) |
 | `--select-first` | | Auto-select first release/asset |
-| `--with-au` | `--with-appimageupdate`, `--au` | Force AppImageUpdate (zsync) |
-| `--no-au` | | Skip zsync; use source (GitHub/catalog) only |
+| `--with-au` | `--with-appimageupdate`, `--au` | Use the update information inside the AppImage first |
+| `--no-au` | | Ignore the update information inside the AppImage |
 | `--force` | | Reinstall even if version looks same |
 | `--pre` | | Allow GitHub pre-releases |
-| `--force-remove` | | Remove old package before install |
+| `--force-remove` | | Install like new: reset the source, history and install date |
 | `--silent` | `-q`, `--no-interactive` | Non-interactive mode |
 | `--no-filter` | | Show all architectures |
 

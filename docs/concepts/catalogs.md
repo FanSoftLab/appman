@@ -31,7 +31,6 @@ The official catalog is the public AppImage index behind `MirrorRoot` in config 
         "version": "120.0",
         "url": "https://.../firefox-120.0-x86_64.AppImage",
         "arch": "x86_64",
-        "sha256": "...",
         "upd_info": "..."
       }
     },

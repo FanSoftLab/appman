@@ -1,6 +1,7 @@
 package appimage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"appman/internal/helpers"
 	"github.com/adrg/xdg"
@@ -90,8 +92,10 @@ func updateMenuCache() {
 	if !commandExists("update-desktop-database") {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	dir := filepath.Join(xdg.DataHome, "applications")
-	if out, err := exec.Command("update-desktop-database", dir).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "update-desktop-database", dir).CombinedOutput(); err != nil { //nolint:gosec // G204: dir is the applications folder of the user
 		logger.Warnf("Failed to run update-desktop-database: %s: %s", err, out)
 	}
 }

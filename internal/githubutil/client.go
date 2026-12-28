@@ -2,6 +2,7 @@
 package githubutil
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -10,7 +11,7 @@ import (
 	"time"
 
 	"appman/internal/httpx"
-	"github.com/google/go-github/v31/github"
+	"github.com/google/go-github/v88/github"
 )
 
 var (
@@ -104,8 +105,16 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 }
 
 // NewClient returns a go-github client using NewHTTPClient.
-func NewClient(timeout time.Duration) *github.Client {
-	return github.NewClient(NewHTTPClient(timeout))
+func NewClient(timeout time.Duration) (*github.Client, error) {
+	return github.NewClient(github.WithHTTPClient(NewHTTPClient(timeout)))
+}
+
+// IsRateLimit reports whether GitHub refused the request because of a rate
+// limit. A second request would fail too.
+func IsRateLimit(err error) bool {
+	var limit *github.RateLimitError
+	var abuse *github.AbuseRateLimitError
+	return errors.As(err, &limit) || errors.As(err, &abuse)
 }
 
 // MaskToken returns a display-safe form of a token.
