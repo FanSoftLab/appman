@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.3.0] - 2026-12-28
+
 ### Security
 - Updates with embedded update information no longer use the zsync library. A `.zsync` file could write outside
   the store, and its checksum was not compared. Appman now downloads the full file over HTTPS and checks SHA-1
